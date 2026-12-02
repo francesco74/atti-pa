@@ -1,6 +1,6 @@
 """Modulo trasparenza senza rete né LLM veri: contenuti per l'LLM (fogli di calcolo, CSV,
 documenti, pagina web con i documenti collegati), prompt dell'analisi, report sanificato, estrazione
-dei dati con lo schema JSON standard, protezione SSRF.
+dei dati con lo schema JSON standard, protezione SSRF, verbale dal modello dell'ente.
     python -m unittest common.tests.test_trasparenza
 """
 
@@ -18,7 +18,7 @@ import httpx
 import openpyxl
 
 from common.documenti import DOCUMENTO_SCANSIONATO, DocumentiError
-from common.trasparenza import analisi, esportazione, fonti, rete
+from common.trasparenza import analisi, documenti, esportazione, fonti, rete
 from common.trasparenza.estrazione import json_schema
 from common.trasparenza.registro import Campo, get_schema
 from common.trasparenza.sicurezza import estrai_esito
@@ -445,3 +445,36 @@ class Esportazione(unittest.TestCase):
         allegati = righe[1][righe[0].index("Allegati (ove previsti)")]
         self.assertEqual(allegati, "Link al documento allegato: https://ente.it/a1.pdf | "
                                    "Link al documento allegato: https://ente.it/a2.pdf")  # fmt: skip
+
+
+class Verbale(unittest.TestCase):
+    def test_modello_predefinito(self):
+        html = documenti.verbale(["<p>uno</p>", "<p>due</p>"])
+        self.assertIn("VERBALE n.", html)
+        self.assertNotIn("<img", html)  # senza logo l'immagine si toglie
+        self.assertLess(html.index("(o firma digitale)"), html.index("uno"))  # in fondo
+        self.assertLess(html.index("uno"), html.index("due"))
+        self.assertIn('src="data:image/png;base64,AAAA"', documenti.verbale([], "data:image/png;base64,AAAA"))
+
+    def test_segnaposto_del_modello_dell_ente(self):
+        modello = (
+            '<p><img src="_logo_"></p><p>Ente _ente_, data _data_, n. ____data___</p>'
+            "<div><p><b>_documenti_</b></p></div><p>Firma</p>"
+        )
+        html = documenti.verbale(["<p>allegato</p>"], modello=modello, ente="Provincia", data="01/12/2026")
+        self.assertNotIn("<img", html)
+        self.assertIn("Ente Provincia, data 01/12/2026, n. ____data___", html)  # le righe da compilare restano
+        self.assertNotIn("_documenti_", html)
+        self.assertNotIn("<b>", html)  # il blocco del segnaposto è sostituito
+        self.assertLess(html.index("allegato"), html.index("Firma"))
+
+    def test_documenti_in_una_cella(self):
+        html = documenti.verbale(["<p>allegato</p>"], modello="<table><tr><td>_documenti_</td><td>altra</td></tr></table>")
+        self.assertRegex(html, r"<td>.*allegato.*</td><td>altra</td>")
+
+    def test_modello_importato(self):
+        html = documenti.modello_importato(
+            "<html><head><title>t</title><style>p { color: red }</style></head>"
+            '<body><p align="right" onclick="x()">Testo</p><script>alert(1)</script></body></html>'
+        )
+        self.assertEqual(html, '<p align="right">Testo</p>')

@@ -3,13 +3,14 @@ estrazioni con l'LLM (lavori in coda eseguiti dal worker), documenti salvati, ve
 validazione, esportazione in PDF o DOCX (e dei dati delle schede in JSON, XML o CSV).
 
 I documenti sono privati di chi li salva; l'amministratore dell'ente li vede tutti (in
-sola lettura). Logica in common/trasparenza.
+sola lettura). L'amministratore può dare all'ente un modello proprio del verbale (importato
+da Word o ODT e ritoccato nell'editor). Logica in common/trasparenza.
 """
 
 import asyncio
 import json
 import re
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from http import HTTPStatus
 from typing import Any, Literal
 
@@ -21,7 +22,7 @@ from sqlalchemy.orm import undefer
 
 from deps import audit, autenticato, db, ente_id, impostazioni, notifica, risorse, utente
 from routers import anticorruzione as ac
-from web import ErroreApi, allegato, corpo, nessun_contenuto
+from web import ErroreApi, allegato, corpo, file_caricato, nessun_contenuto
 from common import archivio, coda
 from common import procedimenti as catalogo
 from common.documenti import DocumentiError
@@ -47,6 +48,7 @@ from common.trasparenza.sicurezza import estrai_esito, sanifica_html
 bp = Blueprint("trasparenza", __name__, url_prefix="/api/v1/trasparenza")
 
 operatore = autenticato(Ruolo.TRASPARENZA, modulo=Modulo.TRASPARENZA)
+amministratore = autenticato(Ruolo.ADMIN, modulo=Modulo.TRASPARENZA)
 
 MAX_HTML = 10 * 1024 * 1024
 MAX_DATI_SCHEMA = 2 * 1024 * 1024
@@ -474,10 +476,98 @@ class VerbaleIn(BaseModel):
 @bp.post("/verbale")
 @operatore
 async def verbale():
-    """Verbale di validazione seguito dai documenti scelti, nell'ordine indicato."""
+    """Verbale di validazione (dal modello dell'ente, se c'è) con i documenti scelti,
+    nell'ordine indicato."""
     dati = corpo(VerbaleIn)
     contenuti = [(await _documento(i)).html for i in dict.fromkeys(dati.documenti)]
-    return {"html": doc.verbale(contenuti, await _logo())}
+    e = await _ente_con_verbale()
+    html = doc.verbale(
+        contenuti, doc.logo_incorporato(e.logo, e.logo_mime), modello=e.verbale_trasparenza,
+        ente=e.nome, data=date.today().strftime("%d/%m/%Y"),
+    )  # fmt: skip
+    return {"html": html}
+
+
+# --- modello del verbale dell'ente (amministratore) ---------------------------------------
+
+FORMATI_MODELLO = {"docx", "doc", "odt", "rtf"}
+
+
+class ModelloVerbaleIn(BaseModel):
+    html: str = Field(min_length=1, max_length=MAX_HTML)
+
+
+async def _ente_con_verbale() -> Ente:
+    return await db().scalar(
+        select(Ente).where(Ente.id == ente_id()).options(undefer(Ente.logo), undefer(Ente.verbale_trasparenza))
+    )
+
+
+def _modello_verbale(e: Ente) -> dict:
+    return {
+        "html": e.verbale_trasparenza or doc.modello_verbale(),
+        "personalizzato": bool(e.verbale_trasparenza),
+        "segnaposto": doc.SEGNAPOSTO_VERBALE,
+    }
+
+
+@bp.get("/modello-verbale")
+@amministratore
+async def modello_verbale():
+    """Modello del verbale in uso: quello dell'ente o, se manca, il predefinito."""
+    return _modello_verbale(await _ente_con_verbale())
+
+
+@bp.put("/modello-verbale")
+@amministratore
+async def salva_modello_verbale():
+    html = sanifica_html(corpo(ModelloVerbaleIn).html).strip()
+    soup = BeautifulSoup(html, "html.parser")
+    if not soup.get_text(strip=True) and soup.find("img") is None:
+        raise ErroreApi(HTTPStatus.UNPROCESSABLE_ENTITY, "Il modello del verbale è vuoto")
+    sessione = db()
+    e = await _ente_con_verbale()
+    e.verbale_trasparenza = html
+    audit(sessione, utente(), "ente", e.id, "MODELLO_VERBALE", {"caratteri": len(html)})
+    await sessione.commit()
+    return _modello_verbale(e)
+
+
+@bp.delete("/modello-verbale")
+@amministratore
+async def ripristina_modello_verbale():
+    """Torna al modello predefinito."""
+    sessione = db()
+    e = await _ente_con_verbale()
+    e.verbale_trasparenza = None
+    audit(sessione, utente(), "ente", e.id, "MODELLO_VERBALE_PREDEFINITO")
+    await sessione.commit()
+    return _modello_verbale(e)
+
+
+@bp.post("/modello-verbale/importa")
+@amministratore
+async def importa_modello_verbale():
+    """Documento Word o ODT convertito in HTML (immagini incorporate) da rivedere
+    nell'editor: non si salva finché l'amministratore non lo conferma."""
+    file = file_caricato()
+    ext = estensione(file.filename or "")
+    if ext not in FORMATI_MODELLO:
+        raise ErroreApi(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "Il modello deve essere un documento Word (.docx, .doc), ODT o RTF")
+    limite = impostazioni().upload_max_mb * 1024 * 1024
+    contenuto = file.read(limite + 1)
+    if len(contenuto) > limite:
+        raise ErroreApi(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "File troppo grande")
+    try:
+        convertito = await risorse().documenti.converti(contenuto, f"modello.{ext}", "html")
+    except DocumentiError as e:
+        raise ErroreApi(HTTPStatus.BAD_GATEWAY, str(e)) from e
+    html = doc.modello_importato(convertito.decode("utf-8", errors="replace"))
+    if len(html) > MAX_HTML:
+        raise ErroreApi(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "Il modello convertito è troppo grande (immagini troppo pesanti?)")
+    if not html:
+        raise ErroreApi(HTTPStatus.UNPROCESSABLE_ENTITY, "Il documento non ha contenuto")
+    return {"html": html}
 
 
 class EsportaIn(BaseModel):

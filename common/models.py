@@ -111,6 +111,9 @@ class Ente(Base):
     # caratteristiche dell'amministrazione (testo libero dato all'LLM come contesto)
     logo_mime: Mapped[str | None] = mapped_column(String(50))
     logo: Mapped[bytes | None] = mapped_column(FileBinario, deferred=True)
+    # modello del verbale di validazione della trasparenza (HTML con le immagini incorporate);
+    # vuoto: quello predefinito (common/trasparenza/modelli/verbale.html)
+    verbale_trasparenza: Mapped[str | None] = mapped_column(TestoLungo, deferred=True)
     caratteristiche: Mapped[str | None] = mapped_column(Text)
     # testo per l'assistenza agli utenti (login, menu dell'app, pagine di aiuto), es. a chi
     # scrivere o chi chiamare

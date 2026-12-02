@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 
 import '../stato/auth_state.dart';
 import 'admin/admin_page.dart';
+import 'admin/verbale_trasparenza.dart';
 import 'anticorruzione/anticorruzione_page.dart';
 import 'performance/performance_page.dart';
 import 'ricerche/ricerche_page.dart';
@@ -68,7 +69,8 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   /// La pagina della trasparenza può avere un documento non salvato nell'editor: quelli già
-  /// salvati si aggiornano da soli, per gli altri si chiede conferma.
+  /// salvati si aggiornano da soli, per gli altri si chiede conferma. Lo stesso per il modello
+  /// del verbale aperto nell'amministrazione (si salva da solo quando è già quello dell'ente).
   Future<bool> _puoiLasciare() async {
     // una pagina aperta con modifiche da confermare (es. un editor) chiede lei cosa fare; se
     // si esce, si resta sulla voce e il menu si può cliccare di nuovo
@@ -77,12 +79,26 @@ class _HomeShellState extends State<HomeShell> {
       return false;
     }
     await ResultManager.salvaModifiche?.call();
-    if (!(ResultManager.modificheNonSalvate?.call() ?? false) || !mounted) return true;
-    return conferma(
-      context,
-      'Modifiche non salvate',
-      'Il documento aperto nei risultati della trasparenza non è salvato: lasciando la pagina andrà perso.',
-    );
+    await VerbaleTrasparenzaPage.salvaModifiche?.call();
+    if ((ResultManager.modificheNonSalvate?.call() ?? false) &&
+        mounted &&
+        !await conferma(
+          context,
+          'Modifiche non salvate',
+          'Il documento aperto nei risultati della trasparenza non è salvato: lasciando la pagina andrà perso.',
+        )) {
+      return false;
+    }
+    if ((VerbaleTrasparenzaPage.modificheNonSalvate?.call() ?? false) &&
+        mounted &&
+        !await conferma(
+          context,
+          'Modifiche non salvate',
+          'Il modello del verbale della trasparenza ha modifiche non salvate: lasciando la pagina andranno perse.',
+        )) {
+      return false;
+    }
+    return true;
   }
 
   List<_Voce> get _voci {

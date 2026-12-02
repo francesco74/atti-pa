@@ -19,6 +19,7 @@ File SQL da eseguire **in ordine**, una sola volta ciascuno, sul database MySQL 
 | `0013_procedimento_adattato.sql` | adattamento del procedimento nell'attività (unità responsabile, uffici, termine); rieseguibile |
 | `0014_procedimenti_standard.sql` | procedimenti standard dei pacchetti (codice PRC e pacchetto di provenienza); rieseguibile |
 | `0015_strumenti_lavori.sql` | lavori degli strumenti (conversione di un PDF in documento modificabile) eseguiti dal worker; rieseguibile |
+| `0016_modello_verbale.sql` | modello del verbale di validazione della trasparenza proprio dell'ente; rieseguibile |
 
 Nuova installazione: MySQL li esegue da solo, in ordine, al primo avvio con il volume vuoto
 (in Kubernetes: ConfigMap `mysql-schema` generata in `kustomization.yaml` e montata in

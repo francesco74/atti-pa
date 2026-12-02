@@ -1,13 +1,17 @@
 """Composizione dei documenti HTML della trasparenza: schede generate dal form di uno schema
 e verbali di validazione, con il nome e il logo dell'ente. I modelli sono in modelli/, con
-segnaposto _nome_: una riga con un segnaposto senza valore viene omessa (note, sottotitolo,
-logo assente)."""
+segnaposto _nome_: nelle schede una riga con un segnaposto senza valore viene omessa (note,
+sottotitolo, logo assente). Il verbale può avere il modello proprio dell'ente (importato da
+Word o ODT e ritoccato nell'editor), con i segnaposto di SEGNAPOSTO_VERBALE."""
 
 from __future__ import annotations
 
 import base64
 import re
+import uuid
 from pathlib import Path
+
+from bs4 import BeautifulSoup
 
 from .registro import Schema, genera_documento
 from .sicurezza import sanifica_html
@@ -53,9 +57,77 @@ def scheda(schema: Schema, dati: dict, nome_ente: str, logo: str = "") -> str:
     return sanifica_html(compila(_modello("scheda"), valori))
 
 
-def verbale(documenti: list[str], logo: str = "") -> str:
-    """Verbale di validazione seguito dai documenti indicati, nell'ordine dato."""
-    html = compila(_modello("verbale"), {"logo": logo})
-    for d in documenti:
-        html += f" <br/><hr><br /> {d}"
-    return sanifica_html(html)
+# Segnaposto del modello del verbale (anche quello proprio dell'ente), con la spiegazione
+# mostrata all'amministratore
+SEGNAPOSTO_VERBALE = {
+    "_logo_": "logo dell'ente: va messo come indirizzo di un'immagine; senza logo l'immagine si toglie",
+    "_ente_": "nome dell'ente",
+    "_data_": "data in cui si crea il verbale",
+    "_documenti_": "punto in cui inserire i documenti scelti; se manca, vanno in fondo al verbale",
+}
+_SEPARATORE = " <br/><hr><br /> "
+# il segnaposto come parola a sé: non dentro le righe "_____" da compilare a mano
+_TESTO_VERBALE = re.compile(r"(?<!\w)_(ente|data)_(?!\w)")
+_DOCUMENTI = re.compile(r"(?<!\w)_documenti_(?!\w)")
+_CONTENITORI = {"td", "th", "li", "body"}  # si svuotano, non si sostituiscono
+
+
+def modello_verbale() -> str:
+    """Modello predefinito del verbale, per gli enti che non ne hanno uno proprio."""
+    return _modello("verbale")
+
+
+def verbale(documenti: list[str], logo: str = "", *, modello: str | None = None, ente: str = "", data: str = "") -> str:
+    """Verbale di validazione (dal `modello` dell'ente o da quello predefinito) con i
+    documenti indicati, nell'ordine dato, al posto di _documenti_ o in fondo.
+
+    I segnaposto si sostituiscono nel documento, non riga per riga: il modello salvato
+    dall'editor può stare tutto su una riga."""
+    soup = BeautifulSoup(sanifica_html(modello or modello_verbale()), "html.parser")
+    for img in soup.find_all("img", src=lambda s: (s or "").strip() == "_logo_"):
+        if logo:
+            img["src"] = logo
+        else:
+            img.decompose()
+    valori = {"ente": ente, "data": data}
+    for nodo in soup.find_all(string=_TESTO_VERBALE):
+        nodo.replace_with(_TESTO_VERBALE.sub(lambda m: valori[m.group(1)], nodo))
+    contenuto = "".join(f"{_SEPARATORE}{d}" for d in documenti)
+    nodo = soup.find(string=_DOCUMENTI)
+    if nodo is None:
+        return sanifica_html(str(soup) + contenuto)
+    segno = f"documenti-{uuid.uuid4().hex}"
+    _metti_segno(nodo, segno)
+    return sanifica_html(str(soup).replace(segno, contenuto, 1))
+
+
+def _metti_segno(nodo, segno: str) -> None:
+    """Al posto del blocco (paragrafo, div...) che contiene solo _documenti_, così i
+    documenti non finiscono dentro un <p>; una cella o una voce di elenco si svuota soltanto.
+    Se il segnaposto sta in mezzo al testo, si sostituisce solo lui."""
+    blocco = nodo.parent
+    if blocco is None or blocco.parent is None or blocco.get_text(strip=True) != "_documenti_":
+        nodo.replace_with(_DOCUMENTI.sub(segno, nodo, count=1))
+        return
+    while (
+        blocco.name not in _CONTENITORI
+        and blocco.parent.parent is not None  # non la radice del documento
+        and blocco.parent.name not in _CONTENITORI
+        and blocco.parent.get_text(strip=True) == "_documenti_"
+    ):
+        blocco = blocco.parent
+    if blocco.name in _CONTENITORI:
+        blocco.clear()
+        blocco.append(segno)
+    else:
+        blocco.replace_with(segno)
+
+
+def modello_importato(html: str) -> str:
+    """Modello del verbale dall'HTML prodotto da LibreOffice (Word o ODT convertito): il solo
+    contenuto del corpo, senza intestazione e fogli di stile, sanificato."""
+    soup = BeautifulSoup(html, "html.parser")
+    corpo = soup.body or soup
+    for tag in corpo.find_all(["style", "meta", "title", "link"]):
+        tag.decompose()
+    return sanifica_html(corpo.decode_contents()).strip()

@@ -23,4 +23,4 @@ nh3==0.3.7
 snowballstemmer==3.0.1  # radici delle parole italiane per la ricerca (common/ricerca.py)
 # libreria condivisa con il RAG (https://github.com/francesco74/pa-common): file in ingresso
 # (.p7m, tipo reale), fogli di calcolo in Markdown; versione fissata dal tag
-pa-common[fogli] @ https://github.com/francesco74/pa-common/archive/refs/tags/v0.1.1.tar.gz
+pa-common[fogli] @ https://github.com/francesco74/pa-common/archive/refs/tags/v0.1.2.tar.gz

@@ -8,6 +8,6 @@ pydantic-settings==2.15.0
 aio-pika==10.1.1
 # conversione in Markdown (PDF con OCR, ODT, DOC/DOCX, fogli), LibreOffice, OCR con tutti i
 # fornitori: libreria condivisa con il RAG, versione fissata dal tag
-pa-common[tutto] @ https://github.com/francesco74/pa-common/archive/refs/tags/v0.1.1.tar.gz
+pa-common[tutto] @ https://github.com/francesco74/pa-common/archive/refs/tags/v0.1.2.tar.gz
 # PDF -> documento modificabile (editabile.py): Markdown in HTML per LibreOffice
 markdown-it-py==3.0.0

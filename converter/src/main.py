@@ -1,6 +1,7 @@
 """Servizio interno di conversione documenti (Flask), sulla libreria pa-common.
 
-- `/converti`: documenti delle bozze in PDF, PDF/A, ODT o DOCX con LibreOffice headless;
+- `/converti`: documenti delle bozze in PDF, PDF/A, ODT o DOCX con LibreOffice headless, e
+  in HTML il modello del verbale della trasparenza caricato dall'ente;
 - `/markdown`: testo dei documenti in Markdown per l'LLM (PDF, ODT, DOC/DOCX/RTF, fogli di
   calcolo), usato dalla trasparenza;
 - `/editabile`: PDF in documento modificabile (DOCX o ODT) con immagini, intestazione e piè
@@ -51,6 +52,7 @@ MIME = {
     "pdfa": "application/pdf",
     "odt": "application/vnd.oasis.opendocument.text",
     "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "html": "text/html; charset=utf-8",  # con le immagini incorporate (modello del verbale)
 }
 
 

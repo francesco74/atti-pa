@@ -11,6 +11,7 @@ import 'ente_rag.dart';
 import 'pacchetti.dart';
 import 'profilo_ente.dart';
 import 'strutture.dart';
+import 'verbale_trasparenza.dart';
 import '../../util/scelta_file.dart';
 
 /// Da dove viene un modello o una checklist: dal pacchetto standard (eventualmente
@@ -22,7 +23,7 @@ String provenienza(Map<String, dynamic> o) => o['pacchetto'] == null
         : 'standard modificato dall\'ente';
 
 /// Amministrazione dell'ente: profilo, accesso, strutture organizzative, utenti e collegamento al RAG sempre; dati per gli atti, pacchetti
-/// e aggiornamenti delle norme se l'ente usa la redazione degli atti.
+/// e aggiornamenti delle norme se l'ente usa la redazione degli atti; modello del verbale se usa la trasparenza.
 class AdminPage extends StatelessWidget {
   const AdminPage({super.key});
 
@@ -30,6 +31,7 @@ class AdminPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final redazione = context.read<AuthState>().utente?.modulo('redazione') ?? false;
     final anticorruzione = context.read<AuthState>().utente?.modulo('anticorruzione') ?? false;
+    final trasparenza = context.read<AuthState>().utente?.modulo('trasparenza') ?? false;
     final schede = <(Scheda, Widget)>[
       const (Scheda(Icon(Icons.badge_outlined), 'Profilo dell\'ente'), ProfiloEntePage()),
       const (Scheda(Icon(Icons.login), 'Accesso'), AccessoEntePage()),
@@ -41,6 +43,8 @@ class AdminPage extends StatelessWidget {
       if (redazione || anticorruzione)
         const (Scheda(Icon(Icons.inventory_2_outlined), 'Pacchetti'), PacchettiPage()),
       if (redazione) const (Scheda(Icon(Icons.sync), 'Aggiornamenti Normattiva'), _Aggiornamenti()),
+      if (trasparenza)
+        const (Scheda(Icon(Icons.fact_check_outlined), 'Verbale AT'), VerbaleTrasparenzaPage()),
     ];
     return DefaultTabController(
       length: schede.length,

@@ -1,6 +1,7 @@
 """Modulo trasparenza via HTTP: catalogo degli schemi, scheda generata dal form (validata
 sul server, con nome e logo dell'ente), documenti privati con l'amministratore che li vede
-tutti, verbale, esportazione (converter simulato), accesso per ruolo e per modulo.
+tutti, verbale (anche dal modello proprio dell'ente, importato da Word con il converter
+simulato), esportazione (converter simulato), accesso per ruolo e per modulo.
     cd api/tests && python test_trasparenza_api.py
 """
 
@@ -48,6 +49,13 @@ class ConverterFinto:
 
     async def converti(self, contenuto: bytes, nome_file: str, formato: str) -> bytes:
         self.ricevuto.append((contenuto, nome_file, formato))
+        if formato == "html":  # come LibreOffice: documento intero, immagini incorporate
+            return (
+                b'<!DOCTYPE html><html><head><title>x</title><style>p { color: red }</style></head>'
+                b'<body><p align="center"><img src="data:image/png;base64,AAAA"/></p>'
+                b'<p align="right"><b>Al Segretario</b></p><p>Verbale dell\'ente _ente_ del _data_</p>'
+                b"<p>_documenti_</p><p>Firma</p><script>alert(1)</script></body></html>"
+            )
         return b"%PDF-finto"
 
     async def close(self) -> None:
@@ -192,6 +200,55 @@ class TrasparenzaApi(unittest.TestCase):
 
         self.assertEqual(op.delete(f"/api/v1/trasparenza/documenti/{report['id']}", base_url=ENTE).status_code, 204)
         self.assertEqual(op.get(f"/api/v1/trasparenza/documenti/{report['id']}", base_url=ENTE).status_code, 404)
+
+    def test_modello_del_verbale(self):
+        admin, op = self._client("admin"), self._client("operatore")
+        url = "/api/v1/trasparenza/modello-verbale"
+        # solo l'amministratore, e solo con il modulo trasparenza
+        self.assertEqual(op.get(url, base_url=ENTE).status_code, 403)
+        self.assertEqual(op.put(url, base_url=ENTE, json={"html": "<p>x</p>"}).status_code, 403)
+        self.assertEqual(self._client("operatore", SENZA_MODULO).get(url, base_url=SENZA_MODULO).status_code, 403)
+        m = self._ok(admin.get(url, base_url=ENTE))
+        self.assertFalse(m["personalizzato"])
+        self.assertIn("VERBALE n.", m["html"])
+        self.assertIn("_documenti_", m["segnaposto"])
+
+        # importazione da Word: solo il corpo, sanificato, e non ancora salvato
+        import io
+
+        r = admin.post(f"{url}/importa", base_url=ENTE, content_type="multipart/form-data",
+                       data={"file": (io.BytesIO(b"PK finto"), "verbale.docx")})  # fmt: skip
+        importato = self._ok(r)["html"]
+        contenuto, nome, formato = self.converter.ricevuto[-1]
+        self.assertEqual((contenuto, nome, formato), (b"PK finto", "modello.docx", "html"))
+        self.assertIn('src="data:image/png;base64,AAAA"', importato)
+        self.assertIn('align="right"', importato)
+        for assente in ("<script", "<style", "<title", "color: red"):
+            self.assertNotIn(assente, importato)
+        self.assertFalse(self._ok(admin.get(url, base_url=ENTE))["personalizzato"])
+        r = admin.post(f"{url}/importa", base_url=ENTE, content_type="multipart/form-data",
+                       data={"file": (io.BytesIO(b"x"), "verbale.pdf")})  # fmt: skip
+        self.assertEqual(r.status_code, 415)
+
+        # salvato, il verbale lo usa: nome dell'ente, data e documenti al posto di _documenti_
+        self.assertEqual(admin.put(url, base_url=ENTE, json={"html": "<p><script>x</script></p>"}).status_code, 422)
+        m = self._ok(admin.put(url, base_url=ENTE, json={"html": importato}))
+        self.assertTrue(m["personalizzato"])
+        scheda = self._ok(op.post("/api/v1/trasparenza/documenti", base_url=ENTE,
+                                  json={"descrizione": "Allegato", "html": "<p>Contenuto allegato</p>"}), 201)  # fmt: skip
+        verbale = self._ok(op.post("/api/v1/trasparenza/verbale", base_url=ENTE,
+                                   json={"documenti": [scheda["id"]]}))["html"]  # fmt: skip
+        self.assertIn("Al Segretario", verbale)
+        self.assertNotIn("VERBALE n.", verbale)
+        self.assertIn("Verbale dell'ente Provincia di Prova del ", verbale)
+        self.assertNotIn("_data_", verbale)
+        self.assertLess(verbale.index("Contenuto allegato"), verbale.index("Firma"))
+
+        # ripristino del predefinito
+        self.assertFalse(self._ok(admin.delete(url, base_url=ENTE))["personalizzato"])
+        verbale = self._ok(op.post("/api/v1/trasparenza/verbale", base_url=ENTE,
+                                   json={"documenti": [scheda["id"]]}))["html"]  # fmt: skip
+        self.assertIn("VERBALE n.", verbale)
 
     def test_esportazione(self):
         c = self._client("operatore")

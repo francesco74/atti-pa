@@ -91,6 +91,7 @@ modulo si chiama `trasparenza` e si attiva per ente con `enti.py moduli CODICE .
 | `GET /api/v1/trasparenza/lavori`, `DELETE /api/v1/trasparenza/lavori/<id>` | — (analisi avviate degli ultimi 30 giorni, scheda "Analisi avviate"; si toglie un lavoro concluso o si annulla uno in coda) |
 | `GET/POST/PUT/DELETE /api/v1/trasparenza/documenti[/<id>]` | `load_documents`, `load_document`, `save_document`, `delete_document` |
 | `POST /api/v1/trasparenza/verbale` | `/crea_verbale` |
+| `GET/PUT/DELETE /api/v1/trasparenza/modello-verbale`, `POST …/modello-verbale/importa` (amministratore) | — (modello del verbale proprio dell'ente: importato da Word/ODT con il converter, ritoccato nell'editor; segnaposto `_logo_`, `_ente_`, `_data_`, `_documenti_`; senza, il predefinito) |
 | `POST /api/v1/trasparenza/esporta?formato=pdf\|docx` | `/html2pdf`, `/html2docx` |
 | `POST /api/v1/trasparenza/schede/esporta?formato=json\|xml\|csv` (dati del form della scheda) | — |
 
