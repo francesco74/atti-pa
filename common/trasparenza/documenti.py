@@ -60,7 +60,7 @@ def scheda(schema: Schema, dati: dict, nome_ente: str, logo: str = "") -> str:
 # Segnaposto del modello del verbale (anche quello proprio dell'ente), con la spiegazione
 # mostrata all'amministratore
 SEGNAPOSTO_VERBALE = {
-    "_logo_": "logo dell'ente: va messo come indirizzo di un'immagine; senza logo l'immagine si toglie",
+    "_logo_": "logo dell'ente: scritto nel testo o come indirizzo di un'immagine; senza logo si toglie",
     "_ente_": "nome dell'ente",
     "_data_": "data in cui si crea il verbale",
     "_documenti_": "punto in cui inserire i documenti scelti; se manca, vanno in fondo al verbale",
@@ -68,6 +68,8 @@ SEGNAPOSTO_VERBALE = {
 _SEPARATORE = " <br/><hr><br /> "
 # il segnaposto come parola a sé: non dentro le righe "_____" da compilare a mano
 _TESTO_VERBALE = re.compile(r"(?<!\w)_(ente|data)_(?!\w)")
+_LOGO = re.compile(r"(?<!\w)_logo_(?!\w)")
+_LARGHEZZA_LOGO = "400"  # come nel modello predefinito
 _DOCUMENTI = re.compile(r"(?<!\w)_documenti_(?!\w)")
 _CONTENITORI = {"td", "th", "li", "body"}  # si svuotano, non si sostituiscono
 
@@ -89,6 +91,18 @@ def verbale(documenti: list[str], logo: str = "", *, modello: str | None = None,
             img["src"] = logo
         else:
             img.decompose()
+    # _logo_ scritto nel testo (il caso di un modello importato da Word): diventa l'immagine
+    for nodo in soup.find_all(string=_LOGO):
+        parti = []
+        for i, pezzo in enumerate(_LOGO.split(nodo)):
+            if i and logo:
+                parti.append(soup.new_tag("img", src=logo, alt="Logo ente", width=_LARGHEZZA_LOGO))
+            if pezzo:
+                parti.append(pezzo)
+        if parti:
+            nodo.replace_with(*parti)
+        else:
+            nodo.extract()
     valori = {"ente": ente, "data": data}
     for nodo in soup.find_all(string=_TESTO_VERBALE):
         nodo.replace_with(_TESTO_VERBALE.sub(lambda m: valori[m.group(1)], nodo))

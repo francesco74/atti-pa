@@ -468,6 +468,15 @@ class Verbale(unittest.TestCase):
         self.assertNotIn("<b>", html)  # il blocco del segnaposto è sostituito
         self.assertLess(html.index("allegato"), html.index("Firma"))
 
+    def test_logo_scritto_nel_testo(self):
+        modello = '<p style="text-align: center;">_logo_</p><p>Righe da compilare ___logo___ intatte</p>'
+        html = documenti.verbale([], "data:image/png;base64,AAAA", modello=modello)
+        self.assertIn('<p style="text-align: center;"><img alt="Logo ente" src="data:image/png;base64,AAAA" width="400"></p>', html)
+        self.assertIn("Righe da compilare ___logo___ intatte", html)
+        senza = documenti.verbale([], "", modello=modello)  # ente senza logo: il segnaposto si toglie
+        self.assertNotIn("<img", senza)
+        self.assertNotIn("_logo_", senza.replace("___logo___", ""))
+
     def test_documenti_in_una_cella(self):
         html = documenti.verbale(["<p>allegato</p>"], modello="<table><tr><td>_documenti_</td><td>altra</td></tr></table>")
         self.assertRegex(html, r"<td>.*allegato.*</td><td>altra</td>")

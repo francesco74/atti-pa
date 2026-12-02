@@ -239,8 +239,8 @@ class _VerbaleTrasparenzaPageState extends State<VerbaleTrasparenzaPage> with Au
                       ]),
                     ),
                   const SizedBox(height: 4),
-                  const Text('Il segnaposto _documenti_ va in un paragrafo a sé. Il logo di un modello importato '
-                      'da Word resta quello del documento.'),
+                  const Text('Il segnaposto _documenti_ va in un paragrafo a sé. Un logo già presente nel documento '
+                      'importato da Word resta com\'è: per usare quello dell\'ente basta scrivere _logo_ al suo posto.'),
                 ]),
               ),
             ),
