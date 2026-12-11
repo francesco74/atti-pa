@@ -299,6 +299,7 @@ class UtentiEntePage extends StatefulWidget {
 class _UtentiEntePageState extends State<UtentiEntePage> {
   late Future<List<dynamic>> _utenti;
   List<Map<String, dynamic>> _strutture = const [];
+  bool _soloAttivi = true;
 
   @override
   void initState() {
@@ -472,39 +473,53 @@ class _UtentiEntePageState extends State<UtentiEntePage> {
       body: Caricamento<List<dynamic>>(
         future: _utenti,
         riprova: _carica,
-        builder: (context, lista) => ListView(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
-          children: [
-            if (lista.isEmpty) const Text('Nessun utente.'),
-            for (final u in lista.cast<Map<String, dynamic>>())
-              Card(
-                child: ListTile(
-                  leading: Icon(
-                    u['origine'] == 'LOCALE' ? Icons.person : Icons.badge_outlined,
-                    color: u['attivo'] == true ? null : Theme.of(context).disabledColor,
-                  ),
-                  title: Text('${u['nome_completo'] ?? u['username']}${u['attivo'] == true ? '' : ' (disattivato)'}'),
-                  subtitle: Text(
-                    [
-                      u['username'],
-                      u['origine'] == 'LOCALE' ? 'utente dell\'app' : 'Active Directory',
-                      (u['ruoli'] as List).map((r) => etichettaRuolo(r.toString())).join(', '),
-                      ?_struttura(u['struttura_id']),
-                      if (u['ultimo_accesso'] != null) 'ultimo accesso ${formatData(u['ultimo_accesso'])}',
-                    ].join(' · '),
-                  ),
-                  trailing: u['origine'] == 'LOCALE'
-                      ? IconButton(
-                          tooltip: 'Reimposta la password',
-                          icon: const Icon(Icons.key),
-                          onPressed: () => _reimpostaPassword(u),
-                        )
-                      : null,
-                  onTap: () => _modifica(u),
-                ),
+        builder: (context, lista) {
+          final tutti = lista.cast<Map<String, dynamic>>();
+          final visibili = _soloAttivi ? tutti.where((u) => u['attivo'] == true).toList() : tutti;
+          final nascosti = tutti.length - visibili.length;
+          return ListView(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
+            children: [
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Solo utenti attivi'),
+                subtitle: nascosti > 0
+                    ? Text(nascosti == 1 ? '1 disattivato nascosto' : '$nascosti disattivati nascosti')
+                    : null,
+                value: _soloAttivi,
+                onChanged: (v) => setState(() => _soloAttivi = v),
               ),
-          ],
-        ),
+              if (visibili.isEmpty) Text(tutti.isEmpty || !_soloAttivi ? 'Nessun utente.' : 'Nessun utente attivo.'),
+              for (final u in visibili)
+                Card(
+                  child: ListTile(
+                    leading: Icon(
+                      u['origine'] == 'LOCALE' ? Icons.person : Icons.badge_outlined,
+                      color: u['attivo'] == true ? null : Theme.of(context).disabledColor,
+                    ),
+                    title: Text('${u['nome_completo'] ?? u['username']}${u['attivo'] == true ? '' : ' (disattivato)'}'),
+                    subtitle: Text(
+                      [
+                        u['username'],
+                        u['origine'] == 'LOCALE' ? 'utente dell\'app' : 'Active Directory',
+                        (u['ruoli'] as List).map((r) => etichettaRuolo(r.toString())).join(', '),
+                        ?_struttura(u['struttura_id']),
+                        if (u['ultimo_accesso'] != null) 'ultimo accesso ${formatData(u['ultimo_accesso'])}',
+                      ].join(' · '),
+                    ),
+                    trailing: u['origine'] == 'LOCALE'
+                        ? IconButton(
+                            tooltip: 'Reimposta la password',
+                            icon: const Icon(Icons.key),
+                            onPressed: () => _reimpostaPassword(u),
+                          )
+                        : null,
+                    onTap: () => _modifica(u),
+                  ),
+                ),
+            ],
+          );
+        },
       ),
     );
   }
