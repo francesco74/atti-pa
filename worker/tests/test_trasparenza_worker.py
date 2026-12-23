@@ -24,7 +24,7 @@ from sqlalchemy.pool import NullPool  # noqa: E402
 
 from common import archivio  # noqa: E402
 from common.config import Settings  # noqa: E402
-from common.documenti import DOCUMENTO_SCANSIONATO, DocumentiError  # noqa: E402
+from common.documenti import DOCUMENTO_SCANSIONATO, DocumentiError, TestoAudit  # noqa: E402
 from common.llm import LlmError  # noqa: E402
 from common.models import Base, Ente, Modulo, StatoVerifica, TrasparenzaLavoro, User  # noqa: E402
 from trasparenza import LavoriTrasparenza  # noqa: E402
@@ -56,12 +56,15 @@ class LlmFinto:
 
 
 class ConverterFinto:
-    """I file che iniziano con "scansione" sono scansioni: con `blocca_scansioni` lo dice."""
+    """I file che iniziano con "scansione" sono scansioni: l'analisi (`markdown_audit`) lo dice."""
 
-    async def markdown(self, contenuto, nome_file, blocca_scansioni=False):
-        if blocca_scansioni and nome_file.startswith("scansione"):
-            raise DocumentiError("2 pagine su 3 sono scansioni", 422, DOCUMENTO_SCANSIONATO, [2, 3], 3)
+    async def markdown(self, contenuto, nome_file):
         return "Elenco dei provvedimenti dei dirigenti"
+
+    async def markdown_audit(self, contenuto, nome_file):
+        if nome_file.startswith("scansione"):
+            raise DocumentiError("2 pagine su 3 sono scansioni", 422, DOCUMENTO_SCANSIONATO, [2, 3], 3)
+        return TestoAudit(await self.markdown(contenuto, nome_file))
 
 
 class LavoriWorker(unittest.TestCase):
@@ -176,6 +179,7 @@ class LavoriWorker(unittest.TestCase):
         self.assertEqual((lavoro.stato, lavoro.tentativi), (StatoVerifica.ERRORE, 1))  # niente nuovi tentativi
         self.assertIn("Criticità bloccante", lavoro.errore)
         self.assertIn("scansione-elenco.pdf: le pagine 2-3 di 3 sono una scansione", lavoro.errore)
+        self.assertIn("serve il collegamento al RAG", lavoro.errore)  # senza OCR il contenuto non si legge
         self.assertEqual(self.llm.sistemi, [])  # il modello non è stato chiamato
 
     def test_errore_della_richiesta_senza_nuovi_tentativi(self):

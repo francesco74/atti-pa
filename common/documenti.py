@@ -4,12 +4,14 @@ documento modificabile (strumenti).
 
 Il converter non ha un OCR: per un documento con pagine scansionate risponde 422 con
 `codice` PAGINE_SCANSIONATE (DocumentiError.scansionato) e le pagine le legge il RAG
-dell'ente (common/scansioni.py). L'analisi della trasparenza invece le scansioni non le legge
-(`markdown(..., blocca_scansioni=True)`): codice DOCUMENTO_SCANSIONATO, criticità bloccante."""
+dell'ente (common/scansioni.py). L'analisi della trasparenza invece usa `markdown_audit`: le
+scansioni senza testo non si leggono (codice DOCUMENTO_SCANSIONATO) e quelle ricercabili, con
+il testo dell'OCR incorporato, si leggono ma si elencano; sono una criticità sul formato."""
 
 import json
 import logging
 import time
+from dataclasses import dataclass, field
 
 import httpx
 
@@ -23,15 +25,18 @@ class DocumentiError(Exception):
     """`stato`: codice HTTP del converter (None se non raggiungibile). 4xx: il documento non
     si può convertire, ritentare non serve; 5xx o None: errore temporaneo. `codice` e
     `pagine` (numerate da 1): pagine scansionate da far leggere al RAG, o che fanno del
-    documento una scansione (DOCUMENTO_SCANSIONATO, con `totale` le pagine del documento)."""
+    documento una scansione (DOCUMENTO_SCANSIONATO, con `ricercabili` le altre pagine
+    scansionate, con il testo dell'OCR, e `totale` le pagine del documento)."""
 
     def __init__(self, messaggio: str, stato: int | None = None, codice: str | None = None,
-                 pagine: list[int] | None = None, totale: int = 0):  # fmt: skip
+                 pagine: list[int] | None = None, totale: int = 0,
+                 ricercabili: list[int] | None = None):  # fmt: skip
         super().__init__(messaggio)
         self.stato = stato
         self.codice = codice
         self.pagine = pagine or []
         self.totale = totale
+        self.ricercabili = ricercabili or []
 
     @property
     def definitivo(self) -> bool:
@@ -49,8 +54,18 @@ def _errore(r: httpx.Response) -> DocumentiError:
         return DocumentiError(r.text[:300], r.status_code)
     return DocumentiError(
         str(dati.get("detail") or r.text)[:300], r.status_code, dati.get("codice"), dati.get("pagine"),
-        int(dati.get("totale") or 0),
+        int(dati.get("totale") or 0), dati.get("ricercabili"),
     )
+
+
+@dataclass
+class TestoAudit:
+    """Testo di un documento per l'analisi: `ricercabili` le pagine scansionate con il testo
+    dell'OCR incorporato (numerate da 1), `totale` le pagine del documento."""
+
+    testo: str
+    ricercabili: list[int] = field(default_factory=list)
+    totale: int = 0
 
 
 class DocumentiClient:
@@ -79,10 +94,19 @@ class DocumentiClient:
         )
         return r.content
 
-    async def markdown(self, contenuto: bytes, nome_file: str, blocca_scansioni: bool = False) -> str:
+    async def markdown(self, contenuto: bytes, nome_file: str) -> str:
         """Testo del documento in Markdown (per l'LLM). Pagine scansionate: DocumentiError
-        con `scansionato`; con `blocca_scansioni`, con codice DOCUMENTO_SCANSIONATO."""
-        params = {"scansioni": "blocca"} if blocca_scansioni else None
+        con `scansionato`."""
+        return (await self._markdown(contenuto, nome_file, None))["markdown"]
+
+    async def markdown_audit(self, contenuto: bytes, nome_file: str) -> TestoAudit:
+        """Testo per l'analisi della trasparenza: le scansioni non vanno all'OCR. Pagine
+        scansionate senza testo: DocumentiError con codice DOCUMENTO_SCANSIONATO; le pagine
+        ricercabili si leggono e si elencano."""
+        dati = await self._markdown(contenuto, nome_file, {"scansioni": "blocca"})
+        return TestoAudit(dati["markdown"], list(dati.get("ricercabili") or []), int(dati.get("totale") or 0))
+
+    async def _markdown(self, contenuto: bytes, nome_file: str, params: dict | None) -> dict:
         try:
             r = await self._http.post("/markdown", params=params, files={"file": (nome_file, contenuto)})
         except httpx.HTTPError as e:
@@ -92,7 +116,7 @@ class DocumentiClient:
             if errore.codice is None:
                 errore.args = (f"Testo di {nome_file} non estratto ({r.status_code}): {errore}",)
             raise errore
-        return r.json()["markdown"]
+        return r.json()
 
     async def editabile(
         self, contenuto: bytes, nome_file: str, formato: str, timeout: float, trascrizioni: dict[int, str] | None = None

@@ -91,6 +91,18 @@ class Converter(unittest.TestCase):
         self.assertEqual(r.status_code, 422)
         dati = r.get_json()
         self.assertEqual((dati["codice"], dati["pagine"], dati["totale"]), ("documento_scansionato", [2], 2))
+        self.assertEqual(dati["ricercabili"], [])
+        # la stessa scansione con il testo dell'OCR incorporato (invisibile): si legge, ma è ricercabile
+        pagina.insert_text(
+            (50, 80), "Allegato A: elenco dei beneficiari con gli importi liquidati nel trimestre.", render_mode=3
+        )
+        r = self._markdown(documento.tobytes(), "atto.pdf", "?scansioni=blocca")
+        self.assertEqual(r.status_code, 200)
+        dati = r.get_json()
+        self.assertIn("elenco dei beneficiari", dati["markdown"])
+        self.assertEqual((dati["ricercabili"], dati["totale"]), ([2], 2))
+        # senza blocco la risposta è quella di sempre
+        self.assertEqual(set(self._markdown(documento.tobytes(), "atto.pdf").get_json()), {"markdown"})
         # pagina con un disegno e nessuna immagine: non è una scansione (e non ha testo)
         r = self._markdown(pdf_scansionato(), "scansione.pdf", "?scansioni=blocca")
         self.assertEqual(r.status_code, 422)

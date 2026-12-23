@@ -17,7 +17,7 @@ from unittest import mock
 import httpx
 import openpyxl
 
-from common.documenti import DOCUMENTO_SCANSIONATO, DocumentiError
+from common.documenti import DOCUMENTO_SCANSIONATO, DocumentiError, TestoAudit
 from common.trasparenza import analisi, documenti, esportazione, fonti, rete
 from common.trasparenza.estrazione import json_schema
 from common.trasparenza.registro import Campo, get_schema
@@ -42,8 +42,11 @@ class ConverterFinto:
     def __init__(self, testi: dict[str, str]):
         self.testi = testi
 
-    async def markdown(self, contenuto: bytes, nome_file: str, blocca_scansioni: bool = False) -> str:
+    async def markdown(self, contenuto: bytes, nome_file: str) -> str:
         return self.testi[nome_file]
+
+    async def markdown_audit(self, contenuto: bytes, nome_file: str) -> TestoAudit:
+        return TestoAudit(self.testi[nome_file])
 
 
 def _esegui(coro):
@@ -289,33 +292,127 @@ class Analisi(unittest.TestCase):
         with self.assertRaises(analisi.AnalisiNonRiuscita):
             _esegui(analisi.analizza("ART_23_DIRIGENTI", c, analisi.Contesto(ente="x"), llm))
 
-    def test_scansioni_criticita_bloccante(self):
-        class ConverterScansioni:
-            def __init__(self):
-                self.blocca = []
+    class ConverterScansioni:
+        """I file "scansione*" sono scansioni (con il blocco); `ocr`: testo letto dal RAG, per
+        nome, o ValueError se manca."""
 
-            async def markdown(self, contenuto, nome_file, blocca_scansioni=False):
-                self.blocca.append(blocca_scansioni)
-                if nome_file.startswith("scansione"):
-                    pagine = [1] if nome_file.endswith("1.pdf") else [1, 2]
-                    raise DocumentiError("scansione", 422, DOCUMENTO_SCANSIONATO, pagine, 2)
-                return "# Delibera n. 12"
+        def __init__(self, ocr: dict[str, str] | None = None):
+            self.blocca: list[bool] = []
+            if ocr is not None:
+                self.letti = ocr
+                self.ocr = self._ocr
 
-        converter = ConverterScansioni()
-        files = [analisi.File("scansione1.pdf", b"%PDF"), analisi.File("delibera.pdf", b"%PDF"),
-                 analisi.File("scansione2.pdf", b"%PDF")]  # fmt: skip
+        async def markdown(self, contenuto, nome_file):
+            self.blocca.append(False)
+            return "# Delibera n. 12"
+
+        async def markdown_audit(self, contenuto, nome_file):
+            """"scansione1": pagina 1 di 2 senza testo; "scansione2": tutte e due; "misto": pagina 1
+            senza testo e 2-3 ricercabili; "ricercabile": le 2 pagine con il testo dell'OCR."""
+            self.blocca.append(True)
+            if nome_file.startswith("scansione"):
+                pagine = [1] if nome_file.endswith("1.pdf") else [1, 2]
+                raise DocumentiError("scansione", 422, DOCUMENTO_SCANSIONATO, pagine, 2)
+            if nome_file.startswith("misto"):
+                raise DocumentiError("scansione", 422, DOCUMENTO_SCANSIONATO, [1], 4, [2, 3])
+            if nome_file.startswith("ricercabile"):
+                return TestoAudit("Elenco dei beneficiari (OCR incorporato)", [1, 2], 2)
+            return TestoAudit("# Delibera n. 12")
+
+        async def _ocr(self, contenuto, nome_file):
+            if nome_file not in self.letti:
+                raise ValueError(f"{nome_file}: Il RAG non ha letto le pagine scansionate: errore")
+            return self.letti[nome_file]
+
+    _FILES_SCANSIONI = [analisi.File("scansione1.pdf", b"%PDF"), analisi.File("delibera.pdf", b"%PDF"),
+                        analisi.File("scansione2.pdf", b"%PDF")]  # fmt: skip
+
+    def test_scansioni_senza_ocr_criticita_bloccante(self):
+        converter = self.ConverterScansioni()
         with self.assertRaises(analisi.AnalisiNonRiuscita) as e:
-            _esegui(analisi.contenuti("", files, converter, blocca_scansioni=True))
+            _esegui(analisi.contenuti("", self._FILES_SCANSIONI, converter, audit=True))
         messaggio = str(e.exception)
         self.assertTrue(messaggio.startswith("Criticità bloccante, analisi non eseguita: 2 documenti scansionati"))
-        # tutti i documenti scansionati, non solo il primo
+        # tutti i documenti scansionati, non solo il primo, e perché non si sono letti
         self.assertIn("scansione1.pdf: la pagina 1 di 2 è una scansione", messaggio)
         self.assertIn("scansione2.pdf: è interamente una scansione", messaggio)
+        self.assertIn("non si è potuto leggere con l'OCR: manca l'OCR", messaggio)
         self.assertEqual(converter.blocca, [True, True, True])
-        # senza blocco (estrazioni, importazioni) la richiesta al converter è quella di sempre
+        # senza audit (estrazioni, importazioni) la richiesta al converter è quella di sempre
         c = _esegui(analisi.contenuti("", [analisi.File("delibera.pdf", b"%PDF")], converter))
         self.assertIn("Delibera n. 12", c.testo)
         self.assertFalse(converter.blocca[-1])
+        self.assertEqual(c.scansioni, [])
+
+    def test_scansioni_lette_con_l_ocr(self):
+        converter = self.ConverterScansioni({"scansione1.pdf": "Determina n. 7", "scansione2.pdf": "Determina n. 8"})
+        c = _esegui(analisi.contenuti("", self._FILES_SCANSIONI, converter, audit=True))
+        self.assertEqual([s.nome for s in c.scansioni], ["scansione1.pdf", "scansione2.pdf"])
+        self.assertIn("Determina n. 7", c.testo)
+        self.assertIn("Delibera n. 12", c.testo)
+        # una sola non letta dall'OCR: l'analisi non si fa, e il messaggio dice quale e perché
+        converter = self.ConverterScansioni({"scansione1.pdf": "Determina n. 7"})
+        with self.assertRaises(analisi.AnalisiNonRiuscita) as e:
+            _esegui(analisi.contenuti("", self._FILES_SCANSIONI, converter, audit=True))
+        self.assertIn("un documento scansionato (scansione2.pdf", str(e.exception))
+        self.assertIn("leggere con l'OCR: il RAG non ha letto le pagine scansionate", str(e.exception))
+        self.assertNotIn("scansione1.pdf", str(e.exception))
+
+    def test_pagine_ricercabili_sono_scansioni(self):
+        ricercabile = [analisi.File("ricercabile.pdf", b"%PDF")]
+        # senza OCR del RAG si analizza il testo dell'OCR incorporato, ma resta una scansione
+        c = _esegui(analisi.contenuti("", ricercabile, self.ConverterScansioni(), audit=True))
+        self.assertIn("OCR incorporato", c.testo)
+        self.assertEqual(
+            str(c.scansioni[0]),
+            "ricercabile.pdf: è interamente una scansione (le pagine 1-2 hanno il testo di un OCR incorporato, "
+            "usato per l'analisi)",
+        )
+        # con l'OCR del RAG si usa quello
+        c = _esegui(analisi.contenuti("", ricercabile, self.ConverterScansioni({"ricercabile.pdf": "Elenco dal RAG"}),
+                                      audit=True))  # fmt: skip
+        self.assertEqual(c.testo, "Elenco dal RAG")
+        self.assertNotIn("usato per l'analisi", str(c.scansioni[0]))
+        # pagine senza testo e ricercabili: tutte scansioni, e senza OCR l'analisi non si fa
+        misto = [analisi.File("misto.pdf", b"%PDF")]
+        with self.assertRaises(analisi.AnalisiNonRiuscita) as e:
+            _esegui(analisi.contenuti("", misto, self.ConverterScansioni(), audit=True))
+        self.assertIn("misto.pdf: le pagine 1-3 di 4 sono una scansione (le pagine 2-3 hanno il testo di un OCR", str(e.exception))
+        c = _esegui(analisi.contenuti("", misto, self.ConverterScansioni({"misto.pdf": "Testo dal RAG"}), audit=True))
+        self.assertEqual(c.testo, "Testo dal RAG")
+
+    def test_scansioni_esito_al_piu_pubblicabile_provvisoriamente(self):
+        risposta = {
+            "analisi": ["Elenco completo."],
+            "rilievi": [{"campo": "Oggetto", "valore_rilevato": "presente", "esito": "Positivo", "nota_correttiva": ""}],
+            "livello_open_data": 1, "motivazione_open_data": "PDF",
+            "esito_globale": "Conforme", "esito_validazione": "Pubblicabile", "motivazione_validazione": "Dati completi",
+        }  # fmt: skip
+        scansione = analisi.DocumentoScansionato("elenco.pdf", [2], 3)
+        c = analisi.Contenuti(["Elenco provvedimenti"], estensione="pdf", fonte="elenco.pdf", scansioni=[scansione])
+        llm = LlmFinto(risposta, {**risposta, "esito_globale": "Non conforme", "esito_validazione": "Non pubblicabile"})
+        html = _esegui(analisi.analizza("ART_23_DIRIGENTI", c, analisi.Contesto(ente="x"), llm))["html"]
+        self.assertEqual(estrai_esito(html), "Pubblicabile provvisoriamente")
+        self.assertIn("Parzialmente conforme", html)
+        self.assertIn("Criticità bloccante sul formato", html)
+        self.assertIn("elenco.pdf: la pagina 2 di 3 è una scansione", html)
+        self.assertIn("Formato dei documenti (scansioni)", html)  # rilievo fisso in tabella
+        self.assertIn("i dati vanno verificati sull", html)
+        self.assertIn("Dati completi", html)  # la motivazione del modello resta
+        # il modello sa che il testo viene dall'OCR, prima della riga che introduce il contenuto
+        sistema = llm.richieste[0][0]
+        self.assertIn("<documenti_scansionati>", sistema)
+        self.assertLess(sistema.index("<documenti_scansionati>"), sistema.rindex("Ecco "))
+        self.assertIn("elenco.pdf: la pagina 2 di 3", sistema)
+        # un esito peggiore resta
+        html = _esegui(analisi.analizza("ART_23_DIRIGENTI", c, analisi.Contesto(ente="x"), llm))["html"]
+        self.assertEqual(estrai_esito(html), "Non pubblicabile")
+        self.assertIn("Non conforme", html)
+        # senza scansioni niente criticità
+        c = analisi.Contenuti(["Elenco provvedimenti"], estensione="pdf", fonte="elenco.pdf")
+        html = _esegui(analisi.analizza("ART_23_DIRIGENTI", c, analisi.Contesto(ente="x"), LlmFinto(risposta)))["html"]
+        self.assertEqual(estrai_esito(html), "Pubblicabile")
+        self.assertNotIn("Criticità bloccante", html)
 
     def test_intervalli_di_pagine(self):
         self.assertEqual(analisi._intervalli([5, 1, 2, 3, 8, 9]), "1-3, 5, 8-9")

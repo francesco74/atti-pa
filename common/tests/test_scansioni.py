@@ -37,7 +37,7 @@ class ConverterFinto:
     def __init__(self, scansionato: bool):
         self.scansionato = scansionato
 
-    async def markdown(self, contenuto, nome_file, blocca_scansioni=False):
+    async def markdown(self, contenuto, nome_file):
         if self.scansionato:
             raise DocumentiError("1 pagine su 1 sono scansionate", 422, PAGINE_SCANSIONATE)
         return "testo dal converter"

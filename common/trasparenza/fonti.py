@@ -16,7 +16,7 @@ from urllib.parse import unquote, urljoin, urlparse
 import httpx
 from bs4 import BeautifulSoup
 
-from .rete import INTESTAZIONI, Scaricato, UrlNonConsentito, scarica, url_consentito, verifica_url
+from .rete import INTESTAZIONI, Scaricato, UrlNonConsentito, nuovo_client, scarica, url_consentito, verifica_url
 
 log = logging.getLogger("common.trasparenza.fonti")
 
@@ -175,7 +175,7 @@ async def pagina(
     max_link = max(1, min(max_link, MAX_LINK_MASSIMO))
     max_documenti = max(1, min(max_documenti, MAX_DOCUMENTI_MASSIMO))
     await asyncio.to_thread(verifica_url, url)
-    async with client or httpx.AsyncClient() as client:
+    async with client or nuovo_client() as client:
         sorgente: str | bytes | None = None
         # il frammento (#...) non arriva al server: la pagina lo usa per caricare i
         # contenuti con JavaScript, serve il browser
@@ -282,7 +282,7 @@ async def _documenti_collegati(client, url: str, soup, massimo: int, risultato: 
 
 async def documento_da_url(url: str, client: httpx.AsyncClient | None = None) -> tuple[str, bytes]:
     """File scaricato da un URL che punta direttamente a un documento: (nome, contenuto)."""
-    async with client or httpx.AsyncClient() as client:
+    async with client or nuovo_client() as client:
         r = await scarica(client, url)
     if r.stato >= 400:
         raise ValueError(f"Il documento non è scaricabile (errore HTTP {r.stato})")

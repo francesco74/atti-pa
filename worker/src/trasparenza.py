@@ -82,8 +82,9 @@ class LavoriTrasparenza:
 
     async def _esegui(self, lavoro: TrasparenzaLavoro, ente: Ente) -> dict:
         r = lavoro.richiesta
-        # i documenti con pagine scansionate li legge il RAG dell'ente (common/scansioni.py),
-        # tranne nell'analisi: lì una scansione è una criticità bloccante e l'analisi non si fa
+        # i documenti con pagine scansionate li legge il RAG dell'ente (common/scansioni.py);
+        # nell'analisi una scansione è anche una criticità bloccante sul formato, con l'esito al
+        # più "Pubblicabile provvisoriamente", e senza l'OCR l'analisi non si fa
         audit = lavoro.tipo == analisi.ANALISI and not r.get("importazione")
         documenti = scansioni.DocumentiConRag(
             self.documenti, scansioni.rag_dell_ente(self.rag_http, ente, self.settings.chiave_cifratura),
@@ -94,7 +95,7 @@ class LavoriTrasparenza:
             analizza_documenti=bool(r.get("analizza_documenti")),
             max_documenti=int(r.get("max_documenti") or fonti.MAX_DOCUMENTI),
             segui_link=bool(r.get("segui_link")), max_link=int(r.get("max_link") or fonti.MAX_LINK),
-            blocca_scansioni=audit,
+            audit=audit,
         )  # fmt: skip
         if r.get("importazione") == "OBIETTIVI":
             return await importazione_obiettivi.estrai(contenuti.testo, self.llm, avanza=self._avanzamento(lavoro.id))

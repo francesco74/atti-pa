@@ -108,12 +108,31 @@ class AnalisiNonRiuscita(Exception):
 
 
 class DocumentoScansionato(AnalisiNonRiuscita):
-    """Un documento da analizzare è una scansione (tutto o in parte): criticità bloccante,
-    l'analisi non si fa. `pagine` numerate da 1, `totale` le pagine del documento."""
+    """Un documento da analizzare è una scansione (tutto o in parte): criticità bloccante sul
+    formato. Il contenuto si analizza lo stesso se l'OCR del RAG lo legge, o se le pagine
+    scansionate sono tutte ricercabili (il testo dell'OCR incorporato nel PDF); altrimenti
+    l'analisi non si fa (`motivo`: perché l'OCR non c'è o non l'ha letto). `pagine` numerate
+    da 1: tutte le pagine scansionate, `ricercabili` quelle con il testo dell'OCR incorporato,
+    `totale` le pagine del documento; `incorporato`: il testo analizzato è quello dell'OCR del PDF."""
 
-    def __init__(self, nome: str, pagine: list[int], totale: int):
-        self.nome, self.pagine, self.totale = nome, pagine, totale
-        super().__init__(f"{nome}: {_descrivi_pagine(pagine, totale)}")
+    def __init__(self, nome: str, pagine: list[int], totale: int, motivo: str = "", ricercabili: list[int] = ()):
+        self.nome, self.totale, self.motivo = nome, totale, motivo
+        self.ricercabili = sorted(ricercabili)
+        self.pagine = sorted({*pagine, *ricercabili})
+        self.incorporato = False
+        super().__init__(nome)
+
+    def __str__(self) -> str:
+        testo = f"{self.nome}: {_descrivi_pagine(self.pagine, self.totale)}"
+        if self.ricercabili:
+            n = len(self.ricercabili)
+            testo += (
+                f" ({'la pagina' if n == 1 else 'le pagine'} {_intervalli(self.ricercabili)} "
+                f"{'ha' if n == 1 else 'hanno'} il testo di un OCR incorporato"
+                + (", usato per l'analisi" if self.incorporato else "")
+                + ")"
+            )
+        return testo
 
 
 def _intervalli(numeri: list[int]) -> str:
@@ -133,15 +152,40 @@ def _descrivi_pagine(pagine: list[int], totale: int) -> str:
     return f"{'la pagina' if len(pagine) == 1 else 'le pagine'} {_intervalli(pagine)} di {totale} {'è' if len(pagine) == 1 else 'sono'} una scansione"
 
 
+_NORMA_FORMATO = (
+    "I documenti pubblicati in Amministrazione Trasparente devono essere accessibili (L. 4/2004) e in "
+    "formato aperto e riutilizzabile (art. 7 d.lgs. 33/2013; requisito della facile accessibilità e "
+    "riutilizzabilità delle Istruzioni operative ANAC): una scansione non lo è"
+)
+_RIMEDIO = "Pubblicare il documento nativo (PDF generato dal file di testo, ODT, DOCX) al posto della scansione"
+_AVVISO_OCR = (
+    "Il contenuto delle scansioni è stato letto con l'OCR, che può sbagliare cifre, importi, date e le "
+    "parti scritte a mano: "
+    "i dati vanno verificati sull'originale. Con questa criticità l'esito di validazione non va oltre "
+    '"Pubblicabile provvisoriamente": il dato va sostituito con il documento nativo appena disponibile.'
+)
+ISTRUZIONI_SCANSIONI = """
+<documenti_scansionati>
+Questi documenti sono scansioni e il loro testo è stato letto con l'OCR: _ELENCO_.
+La criticità sul formato (accessibilità e formato aperto) la riporta già il sistema nel report, con il
+limite all'esito di validazione: non aggiungerla ai rilievi. Valuta il contenuto. Il testo dell'OCR può
+contenere errori di lettura, soprattutto in cifre, importi, date e nelle parti scritte a mano (nomi,
+firme, campi compilati), che spesso escono come sequenze di simboli: se un dato non si legge con certezza,
+indica l'esito "Non valutabile" e chiedi di verificarlo sul documento originale.
+</documenti_scansionati>
+"""
+
+
 def scansioni_bloccanti(scansioni: list[DocumentoScansionato]) -> AnalisiNonRiuscita:
-    """Un solo errore per tutti i documenti scansionati trovati, così si correggono insieme."""
+    """Documenti scansionati che l'OCR non ha letto: senza il loro testo l'analisi non si fa.
+    Un solo errore per tutti, così si correggono insieme."""
     elenco = "; ".join(str(s) for s in scansioni)
     documenti = "un documento scansionato" if len(scansioni) == 1 else f"{len(scansioni)} documenti scansionati"
+    motivi = sorted({s.motivo[:1].lower() + s.motivo[1:] for s in scansioni if s.motivo})
     return AnalisiNonRiuscita(
-        f"Criticità bloccante, analisi non eseguita: {documenti} ({elenco}). I documenti pubblicati in "
-        "Amministrazione Trasparente devono essere accessibili (L. 4/2004) e in formato aperto e "
-        "riutilizzabile (art. 7 d.lgs. 33/2013): una scansione non lo è. Pubblica il documento nativo "
-        "(PDF generato dal file di testo, ODT, DOCX) e ripeti la verifica"
+        f"Criticità bloccante, analisi non eseguita: {documenti} ({elenco}). {_NORMA_FORMATO}. "
+        + (f"Il contenuto non si è potuto leggere con l'OCR: {'; '.join(motivi)}. " if motivi else "")
+        + "Pubblica il documento nativo (PDF generato dal file di testo, ODT, DOCX) e ripeti la verifica"
     )
 
 
@@ -295,10 +339,18 @@ def _badge(testo: str, colore: str, classe: str = "") -> str:
     )
 
 
-def componi_report(r: ReportAnalisi, titolo: str, fonte: str, non_letti: list[str] = ()) -> str:
+def componi_report(
+    r: ReportAnalisi,
+    titolo: str,
+    fonte: str,
+    non_letti: list[str] = (),
+    scansioni: list[DocumentoScansionato] = (),
+) -> str:
     """Report HTML dell'analisi, con stili in linea (si modifica nell'editor e si esporta in
     PDF o Word). L'esito di validazione sta nel badge con class="esito-validazione";
-    `non_letti`: documenti collegati alla pagina che non è stato possibile leggere."""
+    `non_letti`: documenti collegati alla pagina che non è stato possibile leggere;
+    `scansioni`: documenti scansionati letti con l'OCR, con la criticità bloccante sul formato
+    (testo fisso, non del modello)."""
     e = html_lib.escape
     righe = "".join(
         "<tr>"
@@ -324,6 +376,16 @@ def componi_report(r: ReportAnalisi, titolo: str, fonte: str, non_letti: list[st
             if non_letti
             else ""
         )
+        + (
+            '<div style="border: 2px solid #dc3545; padding: 8px 12px; margin: 12px 0;">'
+            f"<p><strong>Criticità bloccante sul formato:</strong> {_badge('Documenti scansionati', '#dc3545')}</p>"
+            "<ul>" + "".join(f"<li>{e(str(s))}</li>" for s in scansioni) + "</ul>"
+            f"<p>{e(_NORMA_FORMATO)}. {e(_RIMEDIO)}.</p>"
+            f"<p>{e(_AVVISO_OCR)}</p>"
+            "</div>"
+            if scansioni
+            else ""
+        )
         + "<h3>1. Analisi descrittiva dei risultati</h3>"
         + "".join(f"<p>{e(paragrafo)}</p>" for paragrafo in r.analisi if paragrafo.strip())
         + "<h3>2. Sintesi tecnica, Open Data ed esito di validazione</h3>"
@@ -344,10 +406,12 @@ def componi_report(r: ReportAnalisi, titolo: str, fonte: str, non_letti: list[st
 # --- contenuti -------------------------------------------------------------------------------
 
 
-async def testo_file(f: File, documenti, blocca_scansioni: bool = False) -> str:
-    """Testo di un file per l'LLM (`documenti`: client del converter). `blocca_scansioni`
-    (l'analisi): un documento scansionato, anche solo in parte, solleva `DocumentoScansionato`;
-    un PDF ricercabile (con il testo dell'OCR) si legge."""
+async def testo_file(f: File, documenti, scansioni: list[DocumentoScansionato] | None = None) -> str:
+    """Testo di un file per l'LLM (`documenti`: client del converter). Con `scansioni`
+    (l'analisi) un documento scansionato, anche solo in parte, si legge con l'OCR del RAG
+    (`documenti.ocr`) e finisce in `scansioni`, per la criticità sul formato; se l'OCR non c'è
+    o non lo legge, solleva `DocumentoScansionato` con il motivo. Un PDF ricercabile (con il
+    testo dell'OCR) non è una scansione."""
     if f.estensione in fonti.TESTI:
         return compatta(testo_semplice(f.contenuto), f.estensione)
     if f.estensione in fonti.FOGLI:
@@ -358,18 +422,58 @@ async def testo_file(f: File, documenti, blocca_scansioni: bool = False) -> str:
         except ConversioneNonRiuscita as e:
             raise AnalisiNonRiuscita(f"Impossibile leggere il foglio di calcolo {f.nome}: {e}") from e
     if f.estensione in fonti.DOCUMENTI:
-        try:
-            testo = await documenti.markdown(f.contenuto, f.nome, blocca_scansioni)
-        except DocumentiError as e:
-            if e.codice == DOCUMENTO_SCANSIONATO:
-                raise DocumentoScansionato(f.nome, e.pagine, e.totale) from e
-            raise
+        if scansioni is None:
+            testo = await documenti.markdown(f.contenuto, f.nome)
+        else:
+            testo = await _testo_audit(f, documenti, scansioni)
         if not testo.strip():
             raise AnalisiNonRiuscita(
                 f"{f.nome} non contiene testo leggibile (forse è una scansione): per ora non si può analizzare"
             )
         return testo
     raise AnalisiNonRiuscita(f"Formato non ammesso: {f.nome}")
+
+
+async def _testo_audit(f: File, documenti, scansioni: list[DocumentoScansionato]) -> str:
+    """Testo di un documento per l'analisi. Con pagine scansionate senza testo serve l'OCR del
+    RAG; se sono tutte ricercabili si preferisce comunque l'OCR del RAG (di solito migliore) e,
+    senza, si usa il testo dell'OCR incorporato. In ogni caso il documento va in `scansioni`."""
+    try:
+        letto = await documenti.markdown_audit(f.contenuto, f.nome)
+    except DocumentiError as e:
+        if e.codice != DOCUMENTO_SCANSIONATO:
+            raise
+        scansione = DocumentoScansionato(f.nome, e.pagine, e.totale, ricercabili=e.ricercabili)
+        testo = await _testo_della_scansione(f, documenti, scansione)
+        scansioni.append(scansione)
+        return testo
+    if not letto.ricercabili:
+        return letto.testo
+    scansione = DocumentoScansionato(f.nome, [], letto.totale, ricercabili=letto.ricercabili)
+    scansioni.append(scansione)
+    try:
+        return await _testo_della_scansione(f, documenti, scansione)
+    except DocumentoScansionato:
+        log.info("%s: OCR del RAG non disponibile (%s), uso il testo dell'OCR incorporato", f.nome, scansione.motivo)
+        scansione.incorporato, scansione.motivo = True, ""
+        return letto.testo
+
+
+async def _testo_della_scansione(f: File, documenti, scansione: DocumentoScansionato) -> str:
+    """Testo di un documento scansionato dall'OCR del RAG; senza, `scansione` con il motivo."""
+    ocr = getattr(documenti, "ocr", None)
+    if ocr is None:
+        scansione.motivo = "manca l'OCR"
+        raise scansione
+    try:
+        testo = await ocr(f.contenuto, f.nome)
+    except ValueError as e:  # OCR non disponibile o documento non letto (definitivo)
+        scansione.motivo = str(e).removeprefix(f"{f.nome}: ")
+        raise scansione from e
+    if not testo.strip():
+        scansione.motivo = "l'OCR non ha trovato testo"
+        raise scansione
+    return testo
 
 
 def _intestato(titolo: str, testo: str) -> str:
@@ -383,6 +487,8 @@ class Contenuti:
     url: str = ""  # della pagina web analizzata
     fonte: str = ""  # per il report: URL o nomi dei file
     non_letti: list[str] = field(default_factory=list)  # documenti collegati saltati, con il motivo
+    # documenti scansionati letti con l'OCR (l'analisi): criticità bloccante sul formato
+    scansioni: list[DocumentoScansionato] = field(default_factory=list)
 
     @property
     def testo(self) -> str:
@@ -399,20 +505,27 @@ async def contenuti(
     segui_link=False,
     max_link=fonti.MAX_LINK,
     client=None,
-    blocca_scansioni=False,
+    audit=False,
 ) -> Contenuti:
     """Pagina web (con i documenti e i link collegati), documento indicato da un URL o file
-    caricati. `client`: client HTTP da usare (nei test). `blocca_scansioni` (l'analisi): se un
-    documento, anche collegato, è una scansione, nessun contenuto e un solo errore che li
-    elenca tutti (`scansioni_bloccanti`)."""
-    scansioni: list[DocumentoScansionato] = []
+    caricati. `client`: client HTTP da usare (nei test). `audit` (l'analisi): i documenti
+    scansionati, anche collegati, si leggono con l'OCR e finiscono in `scansioni`; se uno non
+    si legge, nessun contenuto e un solo errore che elenca tutti quelli non letti
+    (`scansioni_bloccanti`)."""
+    scansioni: list[DocumentoScansionato] | None = [] if audit else None
+    illeggibili: list[DocumentoScansionato] = []
 
     async def leggi(f: File) -> str:
         try:
-            return await testo_file(f, documenti, blocca_scansioni)
+            return await testo_file(f, documenti, scansioni)
         except DocumentoScansionato as e:
-            scansioni.append(e)
+            illeggibili.append(e)
             return ""
+
+    def fine(parti: list[str], **campi) -> Contenuti:
+        if illeggibili:
+            raise scansioni_bloccanti(illeggibili)
+        return Contenuti(parti, fonte=fonte, scansioni=scansioni or [], **campi)
 
     fonte = url
     if url:
@@ -436,17 +549,13 @@ async def contenuti(
                 except Exception as e:  # noqa: BLE001 - es. converter non raggiungibile
                     log.warning("Documento collegato %s non convertito: %s", nome, e)
                     non_letti.append(f"{nome}: non convertito in testo")
-            if scansioni:
-                raise scansioni_bloccanti(scansioni)
-            return Contenuti(parti, url=url, fonte=fonte, non_letti=non_letti)
+            return fine(parti, url=url, non_letti=non_letti)
     if not files:
         raise AnalisiNonRiuscita("Indica una pagina web o carica dei documenti")
     fonte = fonte or ", ".join(f.nome for f in files)
     if len(files) == 1:
         testo = await leggi(files[0])
-        if scansioni:
-            raise scansioni_bloccanti(scansioni)
-        return Contenuti([testo], estensione=files[0].estensione, fonte=fonte)
+        return fine([testo], estensione=files[0].estensione)
     mappa = "\n".join(
         f"Documento [{i}]: {f.nome} | Note utente: {f.descrizione or 'nessuna'} | Estensione: {f.estensione.upper()}"
         for i, f in enumerate(files, start=1)
@@ -454,9 +563,7 @@ async def contenuti(
     parti = [_intestato("MAPPA DEI DOCUMENTI ALLEGATI ALL'AUDIT", mappa)]
     for f in files:
         parti.append(_intestato(f"DOCUMENTO {f.nome} (note: {f.descrizione or 'nessuna'})", await leggi(f)))
-    if scansioni:
-        raise scansioni_bloccanti(scansioni)
-    return Contenuti(parti, estensione="Insieme di documenti misti", fonte=fonte)
+    return fine(parti, estensione="Insieme di documenti misti")
 
 
 def _righe_tabelle(testo: str) -> int:
@@ -501,6 +608,8 @@ async def analizza(controllo: str, c: Contenuti, contesto: Contesto, llm, max_ca
     massimo, secondo il contesto del modello."""
     _controlla_lunghezza(c, max_caratteri)
     prompt = prompt_analisi(controllo, contesto, estensione=c.estensione, url=c.url)
+    if c.scansioni:
+        prompt = _con_istruzioni_scansioni(prompt, c.scansioni)
     log.info("Analisi %s: %d caratteri di contenuto", controllo, len(c.testo))
     risposta = await llm.dati_json(prompt, c.testo, json_schema(SCHEMA_REPORT))
     try:
@@ -509,7 +618,42 @@ async def analizza(controllo: str, c: Contenuti, contesto: Contesto, llm, max_ca
         raise AnalisiNonRiuscita(f"Il modello ha risposto in un formato non previsto: {e.error_count()} errori") from e
     schema, variante = trova_prompt(controllo)
     titolo = f"{schema.articolo[:1].upper()}{schema.articolo[1:]} - {variante.titolo if variante else schema.titolo}"
-    return {"html": componi_report(report, titolo, c.fonte or c.url, c.non_letti)}
+    if c.scansioni:
+        report = limita_per_scansioni(report, c.scansioni)
+    return {"html": componi_report(report, titolo, c.fonte or c.url, c.non_letti, c.scansioni)}
+
+
+def _con_istruzioni_scansioni(prompt: str, scansioni: list[DocumentoScansionato]) -> str:
+    """Le istruzioni sui documenti scansionati, prima della riga che introduce il contenuto."""
+    istruzioni = ISTRUZIONI_SCANSIONI.replace("_ELENCO_", "; ".join(str(s) for s in scansioni))
+    testo = prompt.rstrip()
+    i = testo.rfind("\n\nEcco ")
+    if i < 0:
+        return f"{testo}\n{istruzioni}"
+    return f"{testo[:i]}\n{istruzioni}{testo[i:]}"
+
+
+def limita_per_scansioni(r: ReportAnalisi, scansioni: list[DocumentoScansionato]) -> ReportAnalisi:
+    """Con documenti scansionati il formato non è conforme: un rilievo fisso in testa alla
+    tabella, l'esito globale al più "Parzialmente conforme" e quello di validazione al più
+    "Pubblicabile provvisoriamente" (difformità lieve: si pubblica in attesa del documento
+    nativo, e il verbale ne dà conto). Esiti peggiori restano."""
+    rilievo = Rilievo(
+        campo="Formato dei documenti (scansioni)",
+        valore_rilevato="; ".join(str(s) for s in scansioni),
+        esito="Negativo",
+        nota_correttiva=_RIMEDIO,
+    )
+    aggiornato = {"rilievi": [rilievo, *r.rilievi]}
+    if r.esito_globale == "Conforme":
+        aggiornato["esito_globale"] = "Parzialmente conforme"
+    if r.esito_validazione == "Pubblicabile":
+        aggiornato["esito_validazione"] = "Pubblicabile provvisoriamente"
+        aggiornato["motivazione_validazione"] = (
+            "Contenuto senza difformità, ma pubblicato con documenti scansionati, non accessibili né in formato "
+            f"aperto: da sostituire con il documento nativo appena disponibile. {r.motivazione_validazione}"
+        ).strip()
+    return r.model_copy(update=aggiornato)
 
 
 async def estrai_dati(

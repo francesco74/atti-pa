@@ -8,9 +8,10 @@ testo pagina per pagina. Il ripiego sull'OCR esterno e su Google Vision resta ne
 richiesta del revisore: da qui non si chiede.
 
 Usi: il testo degli atti e delle norme caricati (coda "convertiti"), i documenti delle
-estrazioni e delle importazioni della trasparenza (`DocumentiConRag`; l'analisi invece le
-scansioni non le legge: sono una criticità bloccante), le pagine scansionate dello strumento
-"Da PDF a documento modificabile" (le trascrizioni tornano al converter, ognuna al suo posto).
+estrazioni e delle importazioni della trasparenza (`DocumentiConRag`; nell'analisi una
+scansione è una criticità bloccante sul formato, ma il contenuto si legge lo stesso con
+`DocumentiConRag.ocr`), le pagine scansionate dello strumento "Da PDF a documento
+modificabile" (le trascrizioni tornano al converter, ognuna al suo posto).
 """
 
 from __future__ import annotations
@@ -31,7 +32,7 @@ INTERVALLO = 3.0  # secondi tra le prime richieste di stato al RAG (poi crescono
 
 SENZA_RAG = (
     "Il documento ha pagine scansionate: per leggerle serve il collegamento al RAG "
-    "(Amministrazione, dati dell'ente)"
+    "(Amministrazione, Collegamento al RAG)"
 )
 
 
@@ -115,21 +116,28 @@ async def testo_dal_rag(rag: RagClient | None, contenuto: bytes, nome: str, *, t
 
 class DocumentiConRag:
     """Il client del converter per la trasparenza (`markdown`), con le pagine scansionate
-    lette dal RAG dell'ente. Con `blocca_scansioni` (l'analisi) il RAG non si chiama: il
-    converter risponde DOCUMENTO_SCANSIONATO. Errori definitivi: `ValueError`
-    (ScansioneNonLetta lo diventa), che chiude il lavoro senza nuovi tentativi."""
+    lette dal RAG dell'ente. Nell'analisi (`markdown_audit`) il RAG non si chiama: il converter
+    dice quali pagine sono scansioni, e il testo si chiede poi con `ocr`. Errori definitivi:
+    `ValueError` (ScansioneNonLetta lo diventa), che chiude il lavoro senza nuovi tentativi."""
 
     def __init__(self, documenti, rag: RagClient | None, timeout: float):
         self.documenti = documenti
         self.rag = rag
         self.timeout = timeout
 
-    async def markdown(self, contenuto: bytes, nome_file: str, blocca_scansioni: bool = False) -> str:
+    async def markdown(self, contenuto: bytes, nome_file: str) -> str:
         try:
-            return await self.documenti.markdown(contenuto, nome_file, blocca_scansioni)
+            return await self.documenti.markdown(contenuto, nome_file)
         except DocumentiError as e:
-            if blocca_scansioni or not e.scansionato:
+            if not e.scansionato:
                 raise
+        return await self.ocr(contenuto, nome_file)
+
+    async def markdown_audit(self, contenuto: bytes, nome_file: str):
+        return await self.documenti.markdown_audit(contenuto, nome_file)
+
+    async def ocr(self, contenuto: bytes, nome_file: str) -> str:
+        """Testo dell'intero documento letto dal RAG dell'ente, con l'OCR delle pagine scansionate."""
         try:
             return await testo_dal_rag(self.rag, contenuto, nome_file, timeout=self.timeout)
         except ScansioneNonLetta as e:

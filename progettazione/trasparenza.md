@@ -128,8 +128,8 @@ frontend/src/lib/moduli/trasparenza/   pagine dell'app
    guida sono nazionali), aggiornato con le versioni; le specificità dell'ente passano dalle
    "caratteristiche dell'amministrazione".
 4. **PDF all'LLM**: i file vanno all'LLM come testo estratto dal converter: funziona con tutti
-   i provider. Le scansioni nell'analisi sono una criticità bloccante (decisione 13); nelle
-   estrazioni le legge l'OCR del RAG dell'ente (`common/scansioni.py`).
+   i provider. Le scansioni le legge l'OCR del RAG dell'ente (`common/scansioni.py`); nell'analisi
+   sono anche una criticità bloccante sul formato (decisione 13).
 5. **Output JSON con schema imposto**: aggiunto al client LLM comune per i provider che lo
    supportano; per gli altri JSON libero, validato.
 6. **Playwright**: resta, nel worker.
@@ -166,16 +166,31 @@ frontend/src/lib/moduli/trasparenza/   pagine dell'app
 12. **Niente schema sanitario** (19/11/2026): tolto lo schema dell'art. 41 (Servizio
     sanitario nazionale), perché il sistema non gestisce gli enti sanitari (né
     nell'anticorruzione, né negli atti, né nella performance). Restano 18 schemi.
-13. **Scansioni: criticità bloccante** (26/11/2026): nell'analisi IA un documento
-    scansionato, anche solo in parte (caricato o collegato alla pagina), ferma l'analisi con un
-    messaggio che elenca tutti i documenti scansionati trovati e le pagine: non è accessibile
-    (L. 4/2004) né in formato aperto e riutilizzabile (art. 7 d.lgs. 33/2013), quindi va
-    ripubblicato nativo. Il modello non viene chiamato e il RAG non serve. Una pagina è una
-    scansione se ha meno di 50 caratteri ed è coperta per almeno metà da un'immagine che non si
-    ripete in altre pagine (pa-common, `blocca_scansioni`): non lo sono l'ultima pagina con la
-    sola firma, le pagine bianche, i disegni vettoriali, la carta intestata come sfondo né i
-    PDF ricercabili (scansione con il testo dell'OCR incorporato), che si analizzano. Estrazione
-    dei dati e importazione degli obiettivi invece leggono le scansioni con l'OCR del RAG.
+13. **Scansioni: criticità bloccante sul formato** (26/11/2026, rivista il 23/12/2026): nell'analisi
+    IA un documento scansionato, anche solo in parte (caricato o collegato alla pagina), non è
+    accessibile (L. 4/2004) né in formato aperto e riutilizzabile (art. 7 d.lgs. 33/2013), quindi
+    va ripubblicato nativo. Il contenuto però si analizza lo stesso, perché l'ente può decidere di
+    pubblicare comunque e darne conto nel verbale di validazione: il testo lo legge l'OCR del RAG
+    dell'ente e il report ha in testa un riquadro fisso (scritto dal sistema, non dal modello)
+    con i documenti, le pagine scansionate, la norma, il rimedio e l'avviso di verificare
+    sull'originale cifre, importi e date; in tabella c'è il rilievo "Formato dei documenti
+    (scansioni)" con esito Negativo. L'esito di validazione non va oltre **"Pubblicabile
+    provvisoriamente"** (difformità lieve: si pubblica in attesa del documento nativo) e quello
+    globale oltre "Parzialmente conforme"; esiti peggiori del modello restano. Al modello si dice
+    quali documenti vengono dall'OCR, di non ripetere la criticità e di dare "Non valutabile" ai
+    dati che non si leggono con certezza. Senza RAG collegato, o se l'OCR non legge un documento,
+    l'analisi non si fa: il messaggio elenca i documenti scansionati non letti, le pagine e il
+    motivo. Una pagina è una scansione se ha meno di 50 caratteri ed è coperta per almeno metà
+    da un'immagine che non si ripete in altre pagine (pa-common, `blocca_scansioni` del
+    converter): non lo sono l'ultima pagina con la sola firma, le pagine bianche, i disegni
+    vettoriali né la carta intestata come sfondo. Le pagine **ricercabili** (scansione con il
+    testo dell'OCR incorporato: testo in buona parte invisibile sopra un'immagine che copre la
+    pagina, pa-common 0.1.3) sono scansioni anche loro: stessa criticità e stesso tetto
+    all'esito. La qualità di quel testo non si giudica in modo affidabile (le parti stampate di
+    solito si leggono, quelle scritte a mano, come nomi, date e firme, no), quindi con il RAG
+    si usa il suo OCR; senza RAG, se le scansioni sono tutte ricercabili, si analizza il testo
+    incorporato e il report lo dice. Estrazione dei dati e importazione degli obiettivi leggono
+    le scansioni con l'OCR del RAG, senza criticità.
 14. **Fogli di calcolo** (26/11/2026): i fogli nascosti non si leggono (tabelle di appoggio,
     copie dei file collegati, che possono essere molto più grandi del foglio visibile) e sono
     elencati in fondo al testo; nell'ODS i numeri si annotano con il formato solo se il valore
@@ -183,6 +198,14 @@ frontend/src/lib/moduli/trasparenza/   pagine dell'app
     campione non darebbe un audit completo. Il limite è `TRASPARENZA_MAX_CARATTERI` (400.000
     predefinito, da alzare con un modello dal contesto ampio come Gemini); oltre, l'analisi non
     si fa e il messaggio dice righe e caratteri del foglio.
+15. **Siti con TLS configurato male** (23/12/2026, es. Gazzetta Amministrativa): le pagine si
+    scaricano come farebbe un browser, senza spegnere la verifica (`common/trasparenza/rete.py`).
+    Se il server non manda il certificato intermedio, lo si scarica dall'indirizzo "CA Issuers"
+    del certificato (fino a tre livelli, con i controlli SSRF) e lo si aggiunge al contesto. Un
+    intermedio non è mai un'ancora di fiducia: la catena deve arrivare a una radice di certifi, e
+    le CA autofirmate si scartano. Lo scambio di chiavi RSA è ammesso dopo ECDHE, al posto di
+    DHE, che quei server offrono con chiavi troppo corte. Gli altri errori TLS (certificato
+    scaduto, autofirmato, nome sbagliato) sono un errore definitivo con un messaggio chiaro.
 
 ## Procedimenti (07/11/2026, catalogo condiviso dal 09/11/2026)
 

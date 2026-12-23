@@ -12,8 +12,9 @@ dell'ente, che il worker chiama (common/scansioni.py). Qui un documento con pagi
 scansionate riceve 422 con `codice: "pagine_scansionate"` (e, per `/editabile`, l'elenco
 `pagine`); il worker le fa trascrivere e, per `/editabile`, le ripassa in `trascrizioni`.
 Con `/markdown?scansioni=blocca` (l'analisi della trasparenza) le scansioni non si leggono:
-422 con `codice: "documento_scansionato"`, `pagine` e `totale` (pa-common,
-`blocca_scansioni`).
+422 con `codice: "documento_scansionato"`, `pagine` (senza testo), `ricercabili` (con il
+testo dell'OCR incorporato) e `totale` (pa-common, `blocca_scansioni`); se le scansioni sono
+tutte ricercabili, il testo con `ricercabili` e `totale`.
 
 Usato dall'API (e dal worker) nel namespace. La configurazione arriva dalle variabili
 d'ambiente (vedi `Settings`).
@@ -33,7 +34,7 @@ from typing import Literal
 
 from flask import Flask, request
 from pa_common.conversione import FORMATI as FORMATI_MARKDOWN
-from pa_common.conversione import Tempi, in_markdown_sync
+from pa_common.conversione import Statistiche, Tempi, in_markdown_sync
 from pa_common.conversione.libreoffice import FILTRI, INGRESSI, LibreOffice, Occupato
 from pa_common.errori import (
     ConversioneNonRiuscita, DocumentoScansionato, FileNonValido, OcrNonDisponibile, TempoScaduto,
@@ -142,10 +143,12 @@ def converti_in_markdown(
     settings: Settings,
     tempi: Tempi | None = None,
     blocca_scansioni: bool = False,
+    statistiche: Statistiche | None = None,
 ) -> str:
     """Testo di un documento in Markdown (pa-common): sbusta le firme .p7m. Solleva
     `OcrNonDisponibile` se ha pagine scansionate (o è un'immagine), o con `blocca_scansioni`
-    `DocumentoScansionato` se è una scansione; `ConversioneNonRiuscita` o `FileNonValido`."""
+    `DocumentoScansionato` se è una scansione; `ConversioneNonRiuscita` o `FileNonValido`.
+    `statistiche`: pagine del documento e, con `blocca_scansioni`, quelle ricercabili."""
     return in_markdown_sync(
         contenuto,
         nome_file,
@@ -153,6 +156,7 @@ def converti_in_markdown(
         max_pagine=settings.max_pagine_pdf,
         tempi=tempi,
         blocca_scansioni=blocca_scansioni,
+        statistiche=statistiche,
     )
 
 
@@ -269,7 +273,8 @@ def create_app(settings: Settings | None = None) -> Flask:
     @app.post("/markdown")
     def markdown_file():
         """Testo del documento in Markdown (usato dal modulo trasparenza). `scansioni=blocca`:
-        un documento scansionato non si legge (422 DOCUMENTO_SCANSIONATO)."""
+        un documento con pagine scansionate senza testo non si legge (422
+        DOCUMENTO_SCANSIONATO); le pagine ricercabili si leggono e si elencano in `ricercabili`."""
         file = request.files.get("file")
         if file is None:
             raise ErroreConversione(HTTPStatus.UNPROCESSABLE_ENTITY, "File mancante")
@@ -279,15 +284,18 @@ def create_app(settings: Settings | None = None) -> Flask:
         contenuto = file.read(limite + 1)
         if len(contenuto) > limite:
             raise ErroreConversione(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "File troppo grande")
+        blocca = request.args.get("scansioni") == "blocca"
+        statistiche = Statistiche()
         try:
             testo = converti_in_markdown(
                 contenuto, file.filename or "", libreoffice=libreoffice, settings=settings, tempi=tempi,
-                blocca_scansioni=request.args.get("scansioni") == "blocca",
+                blocca_scansioni=blocca, statistiche=statistiche,
             )  # fmt: skip
         except DocumentoScansionato as e:
             raise ErroreConversione(
-                HTTPStatus.UNPROCESSABLE_ENTITY, str(e), codice=DOCUMENTO_SCANSIONATO, pagine=e.pagine, totale=e.totale
-            ) from e
+                HTTPStatus.UNPROCESSABLE_ENTITY, str(e), codice=DOCUMENTO_SCANSIONATO, pagine=e.pagine,
+                ricercabili=e.ricercabili, totale=e.totale,
+            ) from e  # fmt: skip
         except OcrNonDisponibile as e:  # da leggere con l'OCR del RAG
             raise ErroreConversione(HTTPStatus.UNPROCESSABLE_ENTITY, str(e), codice=PAGINE_SCANSIONATE) from e
         except Occupato as e:
@@ -296,6 +304,8 @@ def create_app(settings: Settings | None = None) -> Flask:
             raise ErroreConversione(HTTPStatus.GATEWAY_TIMEOUT, str(e)) from e
         except (ConversioneNonRiuscita, FileNonValido) as e:
             raise ErroreConversione(HTTPStatus.UNPROCESSABLE_ENTITY, str(e)) from e
+        if blocca:
+            return {"markdown": testo, "ricercabili": statistiche.pagine_ricercabili, "totale": statistiche.pagine}
         return {"markdown": testo}
 
     log.info(
