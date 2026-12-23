@@ -149,7 +149,8 @@ async def aggiorna_accesso():
     e.ldap_json = dati.ldap.model_dump() if dati.ldap else None
     audit(
         sessione, utente(), "ente", e.id, "ACCESSO",
-        {"locale": e.accesso_locale, "ldap": dati.ldap.url if dati.ldap else None},
+        {"locale": e.accesso_locale, "ldap": dati.ldap.url if dati.ldap else None,
+         "senza_gruppi": bool(dati.ldap and dati.ldap.senza_gruppi)},
     )  # fmt: skip
     await sessione.commit()
     return _accesso(e)

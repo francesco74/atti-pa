@@ -185,9 +185,14 @@ def ente_id() -> str:
 _CON_PASSWORD_DA_CAMBIARE = {"auth.me", "auth.cambia_password"}
 
 
+# moduli per tutti gli utenti dell'ente, anche senza ruoli (ConfigLdap.senza_gruppi)
+_MODULI_PER_TUTTI = {Modulo.ASSISTENTE}
+
+
 def autenticato(*ruoli: str, modulo: str | None = Modulo.REDAZIONE):
     """Decoratore: richiede un utente autenticato, se indicati uno dei ruoli (ADMIN è sempre
-    ammesso) e il modulo abilitato per l'ente. Con la password da cambiare l'utente può solo
+    ammesso) e il modulo abilitato per l'ente. Chi non ha nessun ruolo usa solo ciò che non
+    dipende da un modulo (es. gli strumenti) e i moduli per tutti. Con la password da cambiare l'utente può solo
     leggere i propri dati e cambiarla."""
 
     def decoratore(vista):
@@ -200,6 +205,9 @@ def autenticato(*ruoli: str, modulo: str | None = Modulo.REDAZIONE):
                 log.debug("Utente %s senza i ruoli richiesti %s", user.username, ruoli)
                 raise ErroreApi(HTTPStatus.FORBIDDEN, "Operazione non consentita")
             if modulo is not None:
+                if not user.ruoli and modulo not in _MODULI_PER_TUTTI:
+                    log.debug("Utente %s senza ruoli: modulo %s non consentito", user.username, modulo)
+                    raise ErroreApi(HTTPStatus.FORBIDDEN, "Operazione non consentita")
                 if not ente().modulo_attivo(modulo):
                     raise ErroreApi(HTTPStatus.FORBIDDEN, "Modulo non abilitato per l'ente")
             g.utente = user

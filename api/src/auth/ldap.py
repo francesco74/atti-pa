@@ -58,6 +58,9 @@ class ConfigLdap(BaseModel):
     timeout: int = Field(default=10, ge=1, le=60)  # il login è interattivo
     # ruolo applicativo -> gruppo AD (CN o DN completo)
     gruppi: dict[str, str] = Field(default_factory=lambda: dict(GRUPPI_PREDEFINITI))
+    # entra anche chi non è in nessuno dei gruppi: senza ruoli, usa solo ciò che è per tutti
+    # (strumenti e assistente)
+    senza_gruppi: bool = False
 
     @field_validator("gruppi")
     @classmethod

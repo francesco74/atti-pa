@@ -36,7 +36,7 @@ PASSWORD = "Password-di-prova-1"
 
 
 class AdFinto:
-    """Active Directory simulata: accetta solo la password "ad-ok"."""
+    """Active Directory simulata: accetta solo la password "ad-ok"; "ospite" non ha gruppi."""
 
     def __init__(self, config):
         self.config = config
@@ -47,7 +47,7 @@ class AdFinto:
         return UtenteAD(
             username=username.lower(),
             nome_completo="Mario Rossi",
-            gruppi=["CN=ATTI-PA-Redattori,OU=Gruppi,DC=prova,DC=local"],
+            gruppi=[] if username == "ospite" else ["CN=ATTI-PA-Redattori,OU=Gruppi,DC=prova,DC=local"],
         )
 
 
@@ -156,6 +156,40 @@ class MultiEnte(unittest.TestCase):
         self.assertEqual(c.get("/api/v1/modelli", base_url=B).get_json(), [])  # Comune vuoto
         # la Provincia non ha Active Directory
         self._login(A, "mrossi", "ad-ok", modo="ldap", atteso=400)
+
+    def test_accesso_senza_gruppi(self):
+        """Di base chi non è nei gruppi non entra; con l'opzione entra senza ruoli e usa solo
+        strumenti e assistente."""
+
+        def opzione(attiva):
+            async def scrivi():
+                motore = create_async_engine(self.url)
+                async with AsyncSession(motore) as db:
+                    e = await db.scalar(select(Ente).where(Ente.codice == "comune"))
+                    e.ldap_json = {**e.ldap_json, "senza_gruppi": attiva}
+                    await db.commit()
+                await motore.dispose()
+
+            asyncio.run(scrivi())
+
+        self._login(B, "ospite", "ad-ok", modo="ldap", atteso=403)
+        opzione(True)
+        try:
+            self._login(B, "ospite", "sbagliata", modo="ldap", atteso=401)
+            c, dati = self._login(B, "ospite", "ad-ok", modo="ldap")
+            self.assertEqual(dati["utente"]["ruoli"], [])
+            for via, atteso in (
+                ("home", 200), ("strumenti/conversioni", 200), ("assistente", 200), ("auth/me", 200),
+                ("modelli", 403), ("checklists", 403), ("norme", 403), ("norme-manuali", 403), ("verifiche", 403),
+                ("ente/accesso", 403), ("ente/utenti", 403),
+            ):  # fmt: skip
+                r = c.get(f"/api/v1/{via}", base_url=B)
+                self.assertEqual(r.status_code, atteso, f"{via}: {r.get_data(as_text=True)[:200]}")
+            # chi è nei gruppi ha i suoi ruoli come prima
+            self.assertEqual(self._login(B, "mrossi", "ad-ok", modo="ldap")[1]["utente"]["ruoli"], [Ruolo.REDATTORE])
+        finally:
+            opzione(False)
+        self._login(B, "ospite", "ad-ok", modo="ldap", atteso=403)
 
     def test_hash_ereditati_rigenerati(self):
         for username in ("revisore", "trasparenza"):

@@ -333,7 +333,8 @@ class _HomeShellState extends State<HomeShell> {
         PopupMenuItem(
           enabled: false,
           child: PointerInterceptor(
-            child: Text('${widget.utente.nomeCompleto}\n${widget.utente.ruoli.join(', ')}'
+            child: Text('${widget.utente.nomeCompleto}'
+                '${widget.utente.ruoli.isEmpty ? '' : '\n${widget.utente.ruoli.join(', ')}'}'
                 '\n${widget.utente.ente.nome}'
                 '${widget.utente.ufficio != null ? '\n${widget.utente.ufficio}' : ''}'),
           ),

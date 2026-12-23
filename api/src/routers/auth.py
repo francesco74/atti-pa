@@ -113,7 +113,7 @@ async def _login_ldap(sessione, ente: Ente, config: ConfigLdap, dati: LoginIn) -
     if utente_ad is None:
         return None
     ruoli = ruoli_da_gruppi(utente_ad.gruppi, config.gruppi)
-    if not ruoli:
+    if not ruoli and not config.senza_gruppi:
         log.warning(
             "Accesso negato a %s (%s): nessuno dei gruppi AD configurati", utente_ad.username, ente.codice
         )

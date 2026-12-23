@@ -33,6 +33,7 @@ class _AccessoEntePageState extends State<AccessoEntePage> {
   bool _locale = true;
   bool _ldapAttivo = false;
   bool _verifica = true;
+  bool _senzaGruppi = false;
   final _url = TextEditingController();
   final _dominio = TextEditingController();
   final _baseDn = TextEditingController();
@@ -71,6 +72,7 @@ class _AccessoEntePageState extends State<AccessoEntePage> {
         _baseDn.text = ldap?['base_dn'] as String? ?? '';
         _ca.text = ldap?['ca_pem'] as String? ?? '';
         _verifica = ldap?['verifica_certificato'] != false;
+        _senzaGruppi = ldap?['senza_gruppi'] == true;
         _timeout.text = '${ldap?['timeout'] ?? 10}';
         for (final r in _ruoli) {
           _gruppi.putIfAbsent(r, TextEditingController.new).text = gruppi[r]?.toString() ?? '';
@@ -88,6 +90,7 @@ class _AccessoEntePageState extends State<AccessoEntePage> {
     'verifica_certificato': _verifica,
     'timeout': int.tryParse(_timeout.text.trim()) ?? 10,
     'gruppi': {for (final r in _ruoli) r: _gruppi[r]!.text.trim()},
+    'senza_gruppi': _senzaGruppi,
   };
 
   Future<void> _salva() async {
@@ -164,7 +167,8 @@ class _AccessoEntePageState extends State<AccessoEntePage> {
                         const SizedBox(height: 8),
                         Text(
                           (r['ruoli'] as List).isEmpty
-                              ? 'Nessun ruolo: l\'utente non è in nessuno dei gruppi indicati e non potrebbe accedere.'
+                              ? 'Nessun ruolo: l\'utente non è in nessuno dei gruppi indicati e '
+                                    '${_senzaGruppi ? 'userebbe solo strumenti e assistente.' : 'non potrebbe accedere.'}'
                               : 'Ruoli: ${(r['ruoli'] as List).map((x) => etichettaRuolo(x.toString())).join(', ')}',
                           style: const TextStyle(fontWeight: FontWeight.bold),
                         ),
@@ -262,6 +266,17 @@ class _AccessoEntePageState extends State<AccessoEntePage> {
                   const Text('Nome del gruppo (CN) o DN completo. Vuoto: il ruolo non si ottiene da Active Directory.'),
                   const SizedBox(height: 8),
                   for (final r in _ruoli) _campo(etichettaRuolo(r), _gruppi[r]!),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Consenti l\'accesso anche a chi non è in nessun gruppo'),
+                    subtitle: const Text(
+                      'Entra chiunque abbia un account di dominio valido, senza ruoli: usa solo gli strumenti e, se '
+                      'l\'ente ce l\'ha, l\'assistente. Per escludere una persona va disattivata nella scheda Utenti',
+                    ),
+                    value: _senzaGruppi,
+                    onChanged: (v) => setState(() => _senzaGruppi = v),
+                  ),
+                  const SizedBox(height: 8),
                   Align(
                     alignment: Alignment.centerLeft,
                     child: OutlinedButton.icon(
@@ -502,7 +517,9 @@ class _UtentiEntePageState extends State<UtentiEntePage> {
                       [
                         u['username'],
                         u['origine'] == 'LOCALE' ? 'utente dell\'app' : 'Active Directory',
-                        (u['ruoli'] as List).map((r) => etichettaRuolo(r.toString())).join(', '),
+                        (u['ruoli'] as List).isEmpty
+                            ? 'nessun ruolo'
+                            : (u['ruoli'] as List).map((r) => etichettaRuolo(r.toString())).join(', '),
                         ?_struttura(u['struttura_id']),
                         if (u['ultimo_accesso'] != null) 'ultimo accesso ${formatData(u['ultimo_accesso'])}',
                       ].join(' · '),

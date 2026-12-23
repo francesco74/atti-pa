@@ -249,7 +249,10 @@ specificità e checklist si modificano senza scrivere YAML:
 | Amministratore dell'ente | `ATTI-PA-Admin` | tutto nell'ente, compresi pubblicazione, pacchetti, accesso e utenti |
 | Redattore | `ATTI-PA-Redattori` | propone modifiche ai capoversi |
 
-I gruppi si impostano per ente in Amministrazione → Accesso; agli utenti dell'app i ruoli
+I gruppi si impostano per ente in Amministrazione → Accesso. Chi ha un account di dominio ma
+non è in nessuno dei gruppi non entra, salvo attivare lì **Consenti l'accesso anche a chi non
+è in nessun gruppo**: entra senza ruoli e usa solo gli strumenti e, se l'ente ce l'ha,
+l'assistente; per escludere una persona la si disattiva nella scheda Utenti. Agli utenti dell'app i ruoli
 li assegna l'amministratore dell'ente. Gli **enti** (nome, domini, moduli attivi) si
 gestiscono solo da riga di comando con `deploy/enti.py`, nel container dell'API: ogni ente
 nasce con l'utente `admin`, con la password iniziale `PASSWORD_INIZIALE` da cambiare al
